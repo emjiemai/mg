@@ -2,35 +2,40 @@ import '@fontsource-variable/manrope';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeftRight, BarChart3, Boxes, ClipboardList, House, LayoutGrid, LogOut, Megaphone, Receipt, Settings2, ShoppingCart, UserRound, Users, Wallet } from 'lucide-react';
+import { Boxes, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, History, House, LayoutGrid, LogOut, MessageSquareWarning, ScanBarcode, Settings2, ShoppingCart, UserRound } from 'lucide-react';
 import { lang, LANGS, setLang, t } from './i18n.ts';
 import { ApiError, flush, get, load, post, queued, store, type Any, type Queued } from './lib.ts';
 import { Ctx, Field, Loading, Modal, Select, Text, type App } from './ui.tsx';
 import { Pos } from './pos.tsx';
-import { Sales } from './sales.tsx';
+import { AllSales, Shifts } from './sales.tsx';
 import { Products } from './products.tsx';
-import { Warehouse } from './warehouse.tsx';
-import { Customers } from './customers.tsx';
-import { Marketing } from './marketing.tsx';
-import { Dashboard, Finance, Reports } from './reports.tsx';
+import { DocsPage } from './warehouse.tsx';
+import { Inventory } from './inventory.tsx';
+import { ManageCatalog } from './manage.tsx';
+import { Dashboard, Finance } from './reports.tsx';
 import { Account } from './account.tsx';
 import { Settings } from './settings.tsx';
-import { SapPage } from './sap.tsx';
+import { ReportProblem } from './problem.tsx';
 
-const NAV: { path: string; label: string; icon: any; any: string[]; view: () => React.ReactNode }[] = [
-  { path: 'home', label: 'Dashboard', icon: House, any: ['reports.view'], view: () => <Dashboard /> },
-  { path: 'till', label: 'Till', icon: ShoppingCart, any: ['sales.sell'], view: () => <Pos /> },
-  { path: 'sales', label: 'Sales', icon: Receipt, any: ['sales.history', 'sales.return', 'shift.manage'], view: () => <Sales /> },
-  { path: 'products', label: 'Products', icon: Boxes, any: ['products.view'], view: () => <Products /> },
-  { path: 'warehouse', label: 'Warehouse', icon: ClipboardList, any: ['stock.view'], view: () => <Warehouse /> },
-  { path: 'customers', label: 'Customers', icon: Users, any: ['customers.view'], view: () => <Customers /> },
-  { path: 'marketing', label: 'Marketing', icon: Megaphone, any: ['marketing.manage'], view: () => <Marketing /> },
-  { path: 'money', label: 'Money', icon: Wallet, any: ['finance.view'], view: () => <Finance /> },
-  { path: 'reports', label: 'Reports', icon: BarChart3, any: ['reports.view'], view: () => <Reports /> },
-  { path: 'sap', label: 'SAP', icon: ArrowLeftRight, any: ['settings.manage'], view: () => <SapPage /> },
-  { path: 'settings', label: 'Settings', icon: Settings2, any: ['settings.manage'], view: () => <Settings /> },
+type Sub = { path: string; label: string; any: string[]; view: (id?: string) => React.ReactNode };
+type Group = { path: string; label: string; icon: any; subs: Sub[] };
+const NAV: Group[] = [
+  { path: 'home', label: 'Dashboard', icon: House, subs: [{ path: 'home', label: 'Dashboard', any: ['reports.view'], view: () => <Dashboard /> }] },
+  { path: 'products', label: 'Products', icon: Boxes, subs: [
+    { path: 'products', label: 'Catalog', any: ['products.view'], view: (id) => (id === 'manage' ? <ManageCatalog /> : <Products />) },
+    { path: 'products/import', label: 'Import', any: ['stock.import'], view: () => <DocsPage key="import" types={['import']} /> },
+    { path: 'products/orders', label: 'Orders', any: ['stock.import'], view: () => <DocsPage key="orders" types={['order', 'order_return']} /> },
+    { path: 'products/inventory', label: 'Stocktaking', any: ['stock.count'], view: (id) => (id ? <Inventory key={id} id={id} /> : <DocsPage key="inventory" types={['stocktaking']} />) },
+    { path: 'products/transfer', label: 'Transfer', any: ['stock.transfer'], view: () => <DocsPage key="transfer" types={['transfer']} /> },
+  ] },
+  { path: 'sales', label: 'Sales', icon: ScanBarcode, subs: [
+    { path: 'sales/new', label: 'New sale', any: ['sales.sell'], view: () => <Pos /> },
+    { path: 'sales/all', label: 'All sales', any: ['sales.history', 'sales.return'], view: () => <AllSales /> },
+    { path: 'sales/shifts', label: 'Cash shifts', any: ['shift.manage'], view: () => <Shifts /> },
+    { path: 'sales/cash', label: 'Cash operations', any: ['finance.view'], view: () => <Finance /> },
+  ] },
+  { path: 'settings', label: 'Settings', icon: Settings2, subs: [{ path: 'settings', label: 'Settings', any: ['settings.manage'], view: () => <Settings /> }] },
 ];
-
 const Mark = () => <svg viewBox="40 45 600 600" className="mark" aria-hidden><g fill="#fc6902" stroke="#fc6902" strokeWidth="10" strokeLinejoin="round"><path d="M300 62 L62 200 L62 455 Q300 340 300 62 Z" /><path d="M380 62 L618 200 L618 455 Q380 340 380 62 Z" /><path d="M135 510 Q340 385 545 510 L340 628 Z" /></g></svg>;
 const LangPick = () => <Select aria-label={t('Language')} value={lang()} options={LANGS} onChange={(v) => { setLang(v); location.reload(); }} />;
 
@@ -54,7 +59,7 @@ function Auth({ ready, code, onDone }: { ready: boolean; code?: boolean; onDone:
 
 function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload: () => Promise<void>; online: boolean; setOnline: (v: boolean) => void; signOut: () => Promise<void> }) {
   const [path, setPath] = useState(location.hash.slice(2)), [shop, setShopRaw] = useState(() => { const s = localStorage.getItem('shop'); return boot.shops.some((x: Any) => x.id === s) ? s! : boot.shops[0]?.id; });
-  const [toasts, setToasts] = useState<{ id: number; m: string; bad?: boolean }[]>([]), [more, setMore] = useState(false), [waiting, setWaiting] = useState<Queued[]>([]), [showWaiting, setShowWaiting] = useState(false), n = useRef(0);
+  const [toasts, setToasts] = useState<{ id: number; m: string; bad?: boolean }[]>([]), [more, setMore] = useState(false), [waiting, setWaiting] = useState<Queued[]>([]), [mini, setMini] = useState(() => localStorage.getItem('mini') === '1'), [top, setTop] = useState(false), [showWaiting, setShowWaiting] = useState(false), [problem, setProblem] = useState(false), n = useRef(0);
   const can = useCallback((p: string) => boot.user.is_owner || boot.user.permissions.includes(p), [boot]);
   const toast = useCallback((m: string, bad?: boolean) => { const id = ++n.current; setToasts((x) => [...x.slice(-2), { id, m, bad }]); setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), bad ? 7000 : 3500); }, []);
   const go = useCallback((p: string) => { location.hash = `/${p}`; }, []);
@@ -75,26 +80,45 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
     return () => { live = false; clearInterval(i); removeEventListener('online', tick); removeEventListener('sale-queued', tick); };
   }, [boot.user.id]);
 
-  const items = NAV.filter((x) => x.any.some(can)), root = path.split('/')[0];
-  const own = root === 'account', page = own ? undefined : items.find((x) => x.path === root) ?? items[0];
-  // On a phone the bottom bar holds the four everyday sections; the rest are in the menu.
-  const everyday = ['home', 'products', 'till', 'sales'], first = [...everyday.map((p) => items.find((x) => x.path === p)), ...items.filter((x) => !everyday.includes(x.path))].filter(Boolean).slice(0, 4) as typeof items, others = items.filter((x) => !first.includes(x));
+  const groups = NAV.map((g) => ({ ...g, subs: g.subs.filter((x) => x.any.some(can)) })).filter((g) => g.subs.length), subs = groups.flatMap((g) => g.subs);
+  const parts = path.split('/'), own = parts[0] === 'account';
+  // The longest address wins: products/import is its own page, not the catalog.
+  const page = own ? undefined : subs.find((x) => x.path === `${parts[0]}/${parts[1]}`) ?? subs.find((x) => x.path === parts[0]) ?? groups.find((g) => g.path === parts[0])?.subs[0] ?? subs[0];
+  const group = groups.find((g) => g.subs.includes(page!)), sub = group && group.subs.length > 1 && !top ? group : null;
+  const id = page && path.startsWith(`${page.path}/`) ? path.slice(page.path.length + 1) : undefined;
+  // On a phone the bottom bar holds the three everyday pages; the rest are in the menu.
+  const everyday = ([['home', 'Dashboard', House], ['products', 'Catalog', Boxes], ['sales/new', 'New sale', ShoppingCart], ['sales/all', 'All sales', History]] as const).filter(([p]) => subs.some((x) => x.path === p));
   const app: App = useMemo(() => ({ boot, reload, shop, setShop: (s) => { localStorage.setItem('shop', s); setShopRaw(s); }, can, toast, online, go }), [boot, reload, shop, can, toast, online, go]);
-  const link = (x: (typeof NAV)[0]) => <a key={x.path} href={`#/${x.path}`} aria-current={x === page ? 'page' : undefined}><x.icon size={20} aria-hidden /><span>{t(x.label)}</span></a>;
-  const account = <><div className="who"><b>{boot.user.name}</b><small>{boot.company}</small></div><LangPick /><a className="btn ghost" href="#/account" aria-current={own ? 'page' : undefined}><UserRound size={18} aria-hidden />{t('My account')}</a><button className="btn ghost" onClick={() => void signOut().catch((e) => toast(t(e.message), true))}><LogOut size={18} aria-hidden />{t('Sign out')}</button></>;
+  const tab = (x: Sub) => <a key={x.path} href={`#/${x.path}`} aria-current={x === page ? 'page' : undefined} onClick={() => setTop(false)}><span>{t(x.label)}</span></a>;
+  const leave = () => void signOut().catch((e) => toast(t(e.message), true));
+  const account = <><div className="who"><b>{boot.user.name}</b><small>{boot.company}</small></div><LangPick /><a className="btn ghost" href="#/account" aria-current={own ? 'page' : undefined}><UserRound size={18} aria-hidden />{t('My account')}</a><button className="btn ghost" onClick={() => { setMore(false); setProblem(true); }}><MessageSquareWarning size={18} aria-hidden />{t('Report to developer')}</button><button className="btn ghost" onClick={leave}><LogOut size={18} aria-hidden />{t('Sign out')}</button></>;
+  const initials = boot.user.name.split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
+  const fold = () => { localStorage.setItem('mini', mini ? '' : '1'); setMini(!mini); };
   return (
     <Ctx.Provider value={app}>
-      <div className="shell">
-        <aside><div className="brand"><Mark />MG</div>
+      <div className={`shell${mini ? ' mini' : ''}${id ? ' focus' : ''}`}>
+        <aside>
+          <div className="side-head"><div className="brand"><Mark /><b>MG</b></div>
+            <button className="side-toggle" onClick={fold} aria-label={t('Main menu')} aria-expanded={!mini}>{mini ? <ChevronsRight size={20} aria-hidden /> : <ChevronsLeft size={20} aria-hidden />}</button></div>
           {boot.shops.length > 1 && <Select className="shop" aria-label={t('Shop')} value={shop} options={boot.shops} onChange={app.setShop} />}
-          <nav aria-label={t('Main menu')}>{items.map(link)}</nav><div className="account">{account}</div></aside>
+          <nav aria-label={t('Main menu')}>{sub
+            ? <><button className="nav-back" onClick={() => setTop(true)}><ChevronLeft size={16} aria-hidden /><sub.icon size={20} aria-hidden /><span>{t(sub.label)}</span></button><div className="subnav">{sub.subs.map(tab)}</div></>
+            : groups.map((g) => <a key={g.path} href={`#/${g.subs[0]!.path}`} title={t(g.label)} aria-current={g === group ? 'page' : undefined} onClick={() => setTop(false)}><g.icon size={20} aria-hidden /><span>{t(g.label)}</span><ChevronRight className="chev" size={17} aria-hidden /></a>)}</nav>
+          <div className="side-foot">
+            <LangPick />
+            <div className="me-row"><a className="me" href="#/account" title={t('My account')} aria-current={own ? 'page' : undefined}><span className="avatar">{initials}</span><span><b>{boot.user.name}</b><small>{boot.company}</small></span></a>
+              <button className="icon" onClick={leave} aria-label={t('Sign out')} title={t('Sign out')}><LogOut size={18} aria-hidden /></button></div>
+            <button className="side-bar" onClick={() => setProblem(true)} title={t('Report to developer')}><MessageSquareWarning size={18} aria-hidden /><span>{t('Report to developer')}</span></button>
+          </div>
+        </aside>
         <main>
           {(!online || waiting.length > 0) && <button className={`net ${online ? '' : 'off'}`} onClick={() => setShowWaiting(true)}>{!online && t('No connection. The till keeps working.')} {waiting.length > 0 && `${t('Sales waiting to be sent')}: ${waiting.length}`}</button>}
-          {own ? <div className="view"><Account /></div> : page ? <div key={`${page.path}-${page.path === 'till' ? '' : shop}`} className="view">{page.view()}</div> : <div className="empty">{t('Your role has no access to any section. Ask the owner.')}</div>}
+          {own ? <div className="view"><Account /></div> : page ? <div key={`${path}-${page.path === 'sales/new' ? '' : shop}`} className="view">{page.view(id)}</div> : <div className="empty">{t('Your role has no access to any section. Ask the owner.')}</div>}
         </main>
-        <nav className="bottom" aria-label={t('Main menu')}>{first.map(link)}<button onClick={() => setMore(true)} aria-current={own || others.includes(page!) ? 'page' : undefined}><LayoutGrid size={20} aria-hidden /><span>{t('Menu')}</span></button></nav>
+        <nav className="bottom" aria-label={t('Main menu')}>{everyday.map(([p, label, Icon]) => <a key={p} href={`#/${p}`} aria-current={page?.path === p ? 'page' : undefined}><Icon size={20} aria-hidden /><span>{t(label)}</span></a>)}<button onClick={() => setMore(true)}><LayoutGrid size={20} aria-hidden /><span>{t('Menu')}</span></button></nav>
       </div>
-      {more && <Modal title={t('Menu')} onClose={() => setMore(false)}>{boot.shops.length > 1 && <Field label={t('Shop')}><Select value={shop} options={boot.shops} onChange={app.setShop} /></Field>}<div onClick={(e) => { if ((e.target as Element).closest('a')) setMore(false); }}><nav className="more-list">{others.map(link)}</nav><div className="account">{account}</div></div></Modal>}
+      {more && <Modal title={t('Menu')} onClose={() => setMore(false)}>{boot.shops.length > 1 && <Field label={t('Shop')}><Select value={shop} options={boot.shops} onChange={app.setShop} /></Field>}<div onClick={(e) => { if ((e.target as Element).closest('a')) setMore(false); }}>{groups.map((g) => <nav key={g.path} className="more-list"><h3>{t(g.label)}</h3>{g.subs.map(tab)}</nav>)}<div className="account">{account}</div></div></Modal>}
+      {problem && <ReportProblem onClose={() => setProblem(false)} />}
       {showWaiting && <Modal title={t('Sales waiting to be sent')} onClose={() => setShowWaiting(false)}>
         <p>{t('They are saved on this device and are sent automatically when the connection returns.')}</p>
         <ul className="plain">{waiting.map((q) => <li key={q.sale.client_ref}><b>{q.total.toLocaleString('ru-RU')}</b> <small>{new Date(q.sale.offline.at).toLocaleString('ru-RU')}</small>{q.error && <p className="error">{t(q.error)}</p>}{q.user_id !== boot.user.id && <p className="error">{t('Made by another employee, who must sign in to send it.')}</p>}</li>)}</ul></Modal>}

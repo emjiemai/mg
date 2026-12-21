@@ -16,7 +16,7 @@ const COOKIE = 'mg_session', DAYS = 14;
 const json = (v: string) => JSON.parse(v);
 const marks = (a: unknown[]) => a.map(() => '?').join(',');
 
-export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setupCode?: string; sap?: Sap } = {}) {
+export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }: { setupCode?: string; sap?: Sap; report?: (text: string) => Promise<void> } = {}) {
   const app = new Hono<Env>();
   const body = async (c: Context): Promise<any> => { try { return (await c.req.json()) ?? {}; } catch { throw new AppError('Bad request'); } };
 
@@ -121,6 +121,25 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
   });
 
   /* ── Reference data every screen needs ── */
+  /* ── Reports to the developer ── */
+  app.post('/api/problems', async (c) => {
+    const u = me(c), d = await body(c), text = String(d.text ?? '').trim().slice(0, 2000), page = String(d.page ?? '').slice(0, 100);
+    if (!text) throw new AppError('Write what happened');
+    if (db.get('SELECT COUNT(*) n FROM problems WHERE user_id=? AND at>?', u.id, new Date(Date.now() - 3_600_000).toISOString())!.n >= 10) throw new AppError('Too many reports. Try again later.', 429);
+    const row = Number(db.run('INSERT INTO problems(user_id,page,text,at) VALUES(?,?,?,?)', u.id, page, text, now()).lastInsertRowid);
+    // It is saved first, so a failed delivery loses nothing.
+    let sent = false;
+    if (report) {
+      const company = db.get("SELECT value FROM settings WHERE key='company'")?.value ?? '';
+      try { await report(`${company}\n${u.name} · /${page}\n\n${text}`); sent = true; db.run('UPDATE problems SET sent=1 WHERE id=?', row); }
+      catch (e) { console.error('A report could not be delivered:', (e as Error).message); }
+    }
+    return c.json({ sent });
+  });
+  app.get('/api/problems', (c) => {
+    if (!me(c).is_owner) throw new AppError('Not allowed', 403);
+    return c.json(db.all('SELECT p.id, p.text, p.page, p.at, p.sent, u.name user FROM problems p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 20'));
+  });
   app.get('/api/boot', (c) => {
     const u = me(c), shops = myShops(u), s = marks(shops);
     return c.json({
@@ -130,6 +149,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
       cashboxes: db.all(`SELECT b.*, h.id shift_id, h.opened_at FROM cashboxes b LEFT JOIN shifts h ON h.cashbox_id=b.id AND h.closed_at IS NULL WHERE b.shop_id IN(${s}) ORDER BY b.rowid`, ...shops),
       payment_types: db.all('SELECT * FROM payment_types ORDER BY sort,name'),
       categories: db.all('SELECT * FROM categories ORDER BY name'), brands: db.all('SELECT * FROM brands ORDER BY name'), suppliers: db.all('SELECT * FROM suppliers ORDER BY name'),
+      attributes: db.all('SELECT * FROM attributes ORDER BY name'), characteristics: db.all('SELECT * FROM characteristics ORDER BY name'),
       loyalty: db.all('SELECT * FROM loyalty ORDER BY name').map((l) => ({ ...l, tiers: json(l.tiers) })),
       fin_categories: db.all('SELECT * FROM fin_categories ORDER BY kind DESC,name'),
       users: db.all('SELECT id,name,active FROM users ORDER BY name'),
@@ -145,7 +165,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
       (SELECT id FROM photos WHERE product_id IN(p.id,p.parent_id) ORDER BY product_id=p.id DESC, sort LIMIT 1) photo
       FROM products p LEFT JOIN prices pr ON pr.product_id=p.id AND pr.shop_id=? LEFT JOIN stock s ON s.product_id=p.id AND s.shop_id=?
       LEFT JOIN (SELECT product_id, SUM(qty) q FROM held_items WHERE shop_id=? GROUP BY product_id) h ON h.product_id=p.id ORDER BY p.name`, shop, shop, shop)
-      .map((p) => ({ ...p, attributes: json(p.attributes), supply: seeCost ? p.supply : null }));
+      .map((p) => ({ ...p, attributes: json(p.attributes), traits: json(p.traits), supply: seeCost ? p.supply : null }));
   };
   app.get('/api/catalog', (c) => {
     must(me(c), 'products.view');
@@ -158,7 +178,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
     if (!p) throw new AppError('Product not found', 404);
     const seeCost = can(u, 'products.cost'), shops = myShops(u);
     return c.json({
-      ...p, attributes: json(p.attributes),
+      ...p, attributes: json(p.attributes), traits: json(p.traits),
       photos: db.all('SELECT id FROM photos WHERE product_id=? ORDER BY sort', p.id).map((x) => x.id),
       parts: db.all('SELECT b.product_id, b.qty, p.name FROM bundle_items b JOIN products p ON p.id=b.product_id WHERE bundle_id=?', p.id),
       shops: db.all(`SELECT s.id, s.name, COALESCE(st.qty,0) qty, COALESCE(pr.retail,0) retail, COALESCE(pr.supply,0) supply FROM shops s LEFT JOIN stock st ON st.shop_id=s.id AND st.product_id=? LEFT JOIN prices pr ON pr.shop_id=s.id AND pr.product_id=? WHERE s.id IN(${marks(shops)})`, p.id, p.id, ...shops).map((x) => ({ ...x, supply: seeCost ? x.supply : null })),
@@ -166,7 +186,8 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
     });
   });
   app.post('/api/products', async (c) => c.json({ id: core.saveProduct(db, me(c), await body(c)) }));
-  app.post('/api/products/import', async (c) => { const d = await body(c); return c.json(core.importProducts(db, me(c), d.rows, d.shop_id)); });
+  app.post('/api/products/bulk', async (c) => { const d = await body(c); core.bulkProducts(db, me(c), d.ids, d.set); return c.json({ ok: true }); });
+  app.post('/api/products/import', async (c) => { const d = await body(c); return c.json(core.importProducts(db, me(c), d.rows, d.shop_id, d.options)); });
 
   app.post('/api/products/:id/photos', async (c) => c.json({ id: core.addPhoto(db, me(c), c.req.param('id'), await body(c)) }));
   app.get('/api/photos/:id/:size', (c) => {
@@ -180,9 +201,11 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
   app.delete('/api/photos/:id', (c) => { must(me(c), 'products.edit'); db.run('DELETE FROM photos WHERE id=?', c.req.param('id')); return c.json({ ok: true }); });
 
   /* ── Small lists ── */
-  const LISTS: Record<string, { perm: string; fields: string[]; uses: [string, string][] }> = {
-    categories: { perm: 'products.edit', fields: ['name', 'parent_id'], uses: [['products', 'category_id'], ['categories', 'parent_id']] },
-    brands: { perm: 'products.edit', fields: ['name'], uses: [['products', 'brand_id']] },
+  const LISTS: Record<string, { perm: string; fields: string[]; uses: [string, string][]; soft?: boolean }> = {
+    categories: { perm: 'products.edit', fields: ['name', 'parent_id', 'deleted'], uses: [], soft: true },
+    attributes: { perm: 'products.edit', fields: ['name', 'deleted'], uses: [], soft: true },
+    characteristics: { perm: 'products.edit', fields: ['name', 'deleted'], uses: [], soft: true },
+    brands: { perm: 'products.edit', fields: ['name', 'deleted'], uses: [], soft: true },
     suppliers: { perm: 'stock.import', fields: ['name', 'phone', 'note', 'markup'], uses: [['products', 'supplier_id'], ['documents', 'supplier_id'], ['cash_ops', 'supplier_id']] },
     fin_categories: { perm: 'finance.edit', fields: ['name', 'kind'], uses: [['cash_ops', 'category_id']] },
     payment_types: { perm: 'settings.manage', fields: ['name', 'active'], uses: [['cash_ops', 'payment_type_id']] },
@@ -196,6 +219,12 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
     if (l.k === 'fin_categories' && !d.id && !['income', 'expense'].includes(row.kind)) throw new AppError('Choose income or expense');
     if (l.k === 'categories' && d.id && row.parent_id) for (let p: string | null = row.parent_id; p; p = db.get('SELECT parent_id FROM categories WHERE id=?', p)?.parent_id ?? null) if (p === d.id) throw new AppError('A category cannot be inside itself');
     if (l.k === 'brands' && db.get('SELECT 1 FROM brands WHERE name=? COLLATE NOCASE AND id<>?', row.name, d.id ?? '')) throw new AppError('This name already exists', 409);
+    if ((l.k === 'attributes' || l.k === 'characteristics') && row.name !== undefined) {
+      if (db.get(`SELECT 1 FROM ${l.k} WHERE name=? COLLATE NOCASE AND id<>?`, row.name, d.id ?? '')) throw new AppError('This name already exists', 409);
+      // Variations keep the property's name, so renaming it has to reach them.
+      const old = l.k === 'attributes' && d.id ? db.get('SELECT name FROM attributes WHERE id=?', d.id)?.name : undefined;
+      if (old && old !== row.name) for (const p of db.all('SELECT id, attributes FROM products')) { const a = json(p.attributes); if (old in a) db.update('products', p.id, { attributes: JSON.stringify(Object.fromEntries(Object.entries(a).map(([k, v]) => [k === old ? row.name : k, v]))) }); }
+    }
     if (d.id) db.update(l.k, d.id, row); else { d.id = id(); db.insert(l.k, { id: d.id, ...row }); }
     return c.json({ id: d.id });
   });
@@ -203,7 +232,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
     const l = list(c), x = c.req.param('id');
     if (l.uses.some(([tb, f]) => db.get(`SELECT 1 FROM ${tb} WHERE ${f}=? LIMIT 1`, x))) throw new AppError('This is in use and cannot be deleted', 409);
     if (l.k === 'payment_types' && db.get('SELECT 1 FROM payment_types WHERE id=? AND is_cash=1', x)) throw new AppError('Cash cannot be deleted', 409);
-    db.run(`DELETE FROM ${l.k} WHERE id=?`, x);
+    if (l.soft) db.update(l.k, x, { deleted: 1 }); else db.run(`DELETE FROM ${l.k} WHERE id=?`, x);
     return c.json({ ok: true });
   });
   app.get('/api/suppliers', (c) => { must(me(c), 'stock.import'); return c.json(db.all('SELECT * FROM suppliers ORDER BY name').map((s) => ({ ...s, ...core.supplierBalance(db, s.id) }))); });
@@ -211,7 +240,8 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
   /* ── Warehouse documents ── */
   app.get('/api/documents', (c) => {
     const u = me(c); must(u, 'stock.view'); const shops = myShops(u), type = c.req.query('type') ?? 'import';
-    return c.json(db.all(`SELECT d.*, s.name shop, ts.name to_shop, sp.name supplier, us.name user, COUNT(i.id) lines, COALESCE(SUM(COALESCE(i.fact_qty,i.qty)),0) units, COALESCE(SUM(COALESCE(i.fact_qty,i.qty)*i.${can(u, 'products.cost') ? 'supply' : 'retail'}),0) amount
+    return c.json(db.all(`SELECT d.*, s.name shop, ts.name to_shop, sp.name supplier, us.name user, COUNT(i.id) lines, COALESCE(SUM(i.qty),0) ordered, COALESCE(SUM(i.fact_qty),0) received,
+      COALESCE(SUM(MAX(i.fact_qty-i.qty,0)),0) surplus, COALESCE(SUM(MAX(i.qty-i.fact_qty,0)),0) shortage, COALESCE(SUM((i.fact_qty-i.qty)*i.${can(u, 'products.cost') ? 'supply' : 'retail'}),0) diff_amount, COALESCE(SUM(COALESCE(i.fact_qty,i.qty)),0) units, COALESCE(SUM(COALESCE(i.fact_qty,i.qty)*i.${can(u, 'products.cost') ? 'supply' : 'retail'}),0) amount
       FROM documents d JOIN shops s ON s.id=d.shop_id LEFT JOIN shops ts ON ts.id=d.to_shop_id LEFT JOIN suppliers sp ON sp.id=d.supplier_id JOIN users us ON us.id=d.user_id LEFT JOIN document_items i ON i.doc_id=d.id
       WHERE d.type=? AND (d.shop_id IN(${marks(shops)}) OR d.to_shop_id IN(${marks(shops)})) GROUP BY d.id ORDER BY d.number DESC LIMIT 500`, type, ...shops, ...shops));
   });
@@ -235,8 +265,8 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setu
     const num = /^#?\d{1,9}$/.test(term) ? Number(term.replace('#', '')) : null;
     const where = num !== null ? 'o.number=?' : term ? 'o.customer_id IN (SELECT id FROM customers WHERE name LIKE ? OR phone LIKE ?)' : 'o.at>=? AND o.at<?';
     const args = num !== null ? [num] : term ? [`%${term}%`, `%${term}%`] : [dayStart(r.from), dayEnd(r.to)];
-    return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt
-      FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id WHERE ${where} AND o.shop_id IN(${marks(r.shops)}) ORDER BY o.at DESC LIMIT 1000`, ...args, ...r.shops));
+    return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt, (SELECT json_group_array(json_object('name', p.name, 'amount', x.amount)) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) pays
+      FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id WHERE ${where} AND o.shop_id IN(${marks(r.shops)}) ORDER BY o.at DESC LIMIT 1000`, ...args, ...r.shops).map((o) => ({ ...o, pays: json(o.pays) })));
   });
   app.get('/api/sales/:id', (c) => {
     const u = me(c);

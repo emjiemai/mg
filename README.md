@@ -1,12 +1,42 @@
 # MG
 
-A private shop system: till, stock, customers, promotions, money and reports, for several shops. It works in a browser on a computer or phone, can be installed as an app, and the till keeps selling without a connection. Languages: Uzbek, Russian, English.
+A shop system for several shops: till, stock, customers, promotions, money and reports. It works in a browser on a computer or phone, can be installed as an app, and the till keeps selling without a connection. Interface languages: Uzbek, Russian, English.
 
 It copies what BILLZ does, not its code, texts or images. [docs/billz-comparison.md](docs/billz-comparison.md) lists what matches, what differs and what is missing.
 
-## Run
+## Contents
 
-Needs Node.js 24 or newer.
+- [Status](#status)
+- [Quick start](#quick-start)
+- [Screens](#screens)
+- [Features](#features)
+- [Business rules](#business-rules)
+- [Roles and permissions](#roles-and-permissions)
+- [Reports](#reports)
+- [Offline selling](#offline-selling)
+- [Configuration](#configuration)
+- [Online, on Render](#online-on-render)
+- [SAP Business One](#sap-business-one)
+- [Connecting SAP through Admin Bot](#connecting-sap-through-admin-bot)
+- [Your data](#your-data)
+- [Security](#security)
+- [Architecture](#architecture)
+- [Database](#database)
+- [API](#api)
+- [Development](#development)
+- [Limits](#limits)
+
+## Status
+
+- The server has every area below. **The current menu does not show all of them yet**, see [Screens](#screens).
+- SAP is tested only against a pretend SAP written for this project, never a real one.
+- Receipts printed here are **not fiscal receipts**.
+- Card and wallet payments (Uzcard, Humo, Click, Payme) are recorded by the cashier. Nothing is charged.
+- The repository has no licence file.
+
+## Quick start
+
+Needs Node.js 24, 25 or 26.
 
 ```
 npm install
@@ -14,9 +44,17 @@ npm run build
 npm start
 ```
 
-Open http://localhost:4173 and create the owner account.
+Open http://localhost:4173 and create the owner account: company, first shop, your name, login and a password of at least 8 characters.
 
-To look around with sample data, run `npm run demo` instead. It uses a separate file and recreates it every time. The password for every demo login is `demo-demo`:
+The first run creates one till (`Till 1`), five payment types (Cash, Uzcard, Humo, Click, Payme), income and expense categories, a 1% cashback programme and four roles.
+
+### Sample data
+
+```
+npm run demo
+```
+
+This builds nothing, so run `npm run build` first. It writes `data/demo.db`, recreates it every time, never touches `data/shop.db`, and uses a pretend SAP. It has two shops, about 45 days of sales, 36 customers, debts and a promotion. The password for every demo login is `demo-demo`:
 
 | Login | Role | Shops |
 |---|---|---|
@@ -27,7 +65,176 @@ To look around with sample data, run `npm run demo` instead. It uses a separate 
 | `dilnoza` | Cashier | All |
 | `sklad` | Storekeeper: products and warehouse | All |
 
-## Phones and other tills
+## Screens
+
+### In the menu
+
+| Menu | Page | Address | Needs the right |
+|---|---|---|---|
+| Dashboard | Dashboard | `#/home` | `reports.view` |
+| Products | Catalog | `#/products` | `products.view` |
+| | Import | `#/products/import` | `stock.import` |
+| | Orders and order returns | `#/products/orders` | `stock.import` |
+| | Stocktaking | `#/products/inventory` | `stock.count` |
+| | Transfer | `#/products/transfer` | `stock.transfer` |
+| Sales | New sale (the till) | `#/sales/new` | `sales.sell` |
+| | All sales | `#/sales/all` | `sales.history` or `sales.return` |
+| | Cash shifts | `#/sales/shifts` | `shift.manage` |
+| | Cash operations | `#/sales/cash` | `finance.view` |
+| Settings | Settings | `#/settings` | `settings.manage` |
+| (your name) | My account | `#/account` | anyone signed in |
+
+On a phone the bottom bar holds Dashboard, Catalog, New sale, All sales and Menu.
+
+### Built, but not in the menu yet
+
+The code and the server side exist, but no menu item opens them:
+
+| Screen | Code | What you cannot do from the interface meanwhile |
+|---|---|---|
+| Customers | `src/customers.tsx` | Customer profiles and notes, **record debt repayments**. The till can still pick and add customers |
+| Marketing | `src/marketing.tsx` | Set up promotions, promo codes, loyalty levels and gift cards |
+| Reports | `Reports` in `src/reports.tsx` | Open the report list |
+| Suppliers | `SuppliersPage` in `src/warehouse.tsx` | See supplier balances and pay a supplier. New suppliers can still be added from an import or order |
+| Write-offs, repricing | `DocsPage` in `src/warehouse.tsx` | Make these documents |
+| SAP | `src/sap.tsx` | Switch SAP on, fill in codes, see the queue |
+
+To bring one back, add it to `NAV` in `src/main.tsx`.
+
+### Keyboard shortcuts at the till
+
+| Key | Does |
+|---|---|
+| `/` | Search for a product |
+| `J` | Choose the customer |
+| `K` | Enter a discount |
+| `L` | Pay |
+| `O` | Hold the receipt |
+
+## Features
+
+| Area | What works |
+|---|---|
+| Till | Search, barcode scanner, camera scan where the browser supports it, manual discounts per line and per receipt, promo codes, held receipts, split payment, change, sale on credit, cashback, gift cards, receipt printing, selling offline |
+| Returns | Full, partial and exchange, from the original receipt |
+| Shifts | Opening cash, closing count, difference |
+| All sales | Grouped by day, search by number, customer or phone, totals by payment type, printable report |
+| Products | Products, services, bundles, variations, up to 10 photos, price per shop, low-stock warning, filters, Excel export, price tags (58 × 40 mm) with EAN-13 barcodes |
+| File import | XLSX, CSV, TSV or TXT, into stock at once or into a draft order. Missing barcodes and SKUs can be generated. If one row is wrong, nothing is loaded |
+| Warehouse | Imports, purchase orders, returns to suppliers, transfers, write-offs, stocktaking (full or partial, by scanning or by hand), repricing, supplier balances |
+| Customers | Profile, history, tags, notes, debts and repayments |
+| Marketing | 7 promotion types, promo codes, discount and cashback programmes with levels, gift cards |
+| Money | Income, expenses, supplier payments, cash collection, moves between tills |
+| Reports | Dashboard and 22 reports |
+| Settings | Company, VAT, receipt text, shops, tills, employees, roles, payment types, activity log, backup |
+| My account | Change your password, sign out other devices |
+
+The file import template has these columns. `name` and `retail` are required:
+
+`name`, `barcode`, `sku`, `category`, `brand`, `supplier`, `unit`, `supply`, `retail`, `qty`
+
+Units: `pcs`, `kg`, `g`, `m`, `l`, `pack`.
+
+### Promotion types
+
+| Type | Meaning |
+|---|---|
+| Percentage off | Every chosen product gets this discount |
+| Special price | Every chosen product costs this much |
+| Buy some, get some (1+1=3) | In every full set, the cheapest items get the discount |
+| More items, bigger discount | Grows with the number of chosen products in the receipt |
+| By receipt total | Depends on the total before discounts |
+| By quantity of one product | Depends on how many of the same product are bought |
+| By items in the receipt | Depends on how many items the whole receipt has |
+
+A promotion can be limited to dates, shops, products, categories or a promo code.
+
+## Business rules
+
+- Money is in whole so‘m only. Quantities have up to three decimals.
+- Prices include VAT.
+- An item gets one promotion or the loyalty discount, whichever is better for the customer. They never add up. Manual discounts come after.
+- The cost of goods is the weighted average of supply prices.
+- A return first takes back the cashback part, then reduces the customer's debt, and only then gives money.
+- Selling needs an open shift on the till.
+- Stock cannot go below zero, except for offline sales and stocktaking.
+- A held receipt reserves its goods until it is finished or deleted.
+- A transfer leaves the sending shop when sent. If less arrives, the rest goes back to the sending shop.
+- In a full stocktaking, anything not counted is set to zero.
+- A gift card counts as revenue when it is spent, not when it is sold.
+- Reports use Uzbekistan time (UTC+5).
+
+## Roles and permissions
+
+| Right | Meaning | Owner | Manager | Cashier | Storekeeper |
+|---|---|:-:|:-:|:-:|:-:|
+| `sales.sell` | Make sales | ✓ | ✓ | ✓ | |
+| `sales.return` | Returns and exchanges | ✓ | ✓ | ✓ | |
+| `sales.discount` | Give manual discounts | ✓ | ✓ | | |
+| `sales.debt` | Sell on credit | ✓ | ✓ | | |
+| `sales.history` | View all sales | ✓ | ✓ | ✓ | |
+| `shift.manage` | Open and close shifts | ✓ | ✓ | ✓ | |
+| `products.view` | View catalog | ✓ | ✓ | ✓ | ✓ |
+| `products.edit` | Edit catalog | ✓ | ✓ | | |
+| `products.cost` | See supply prices | ✓ | ✓ | | |
+| `stock.view` | View warehouse documents | ✓ | ✓ | | ✓ |
+| `stock.import` | Imports and purchase orders | ✓ | ✓ | | ✓ |
+| `stock.transfer` | Transfers | ✓ | ✓ | | ✓ |
+| `stock.writeoff` | Write-offs | ✓ | ✓ | | ✓ |
+| `stock.count` | Stocktaking | ✓ | ✓ | | ✓ |
+| `stock.reprice` | Repricing | ✓ | ✓ | | |
+| `customers.view` | View customers | ✓ | ✓ | ✓ | |
+| `customers.edit` | Edit customers | ✓ | ✓ | ✓ | |
+| `debts.manage` | Manage customer debts | ✓ | ✓ | | |
+| `marketing.manage` | Promotions, loyalty and gift cards | ✓ | ✓ | | |
+| `finance.view` | View money operations | ✓ | ✓ | | |
+| `finance.edit` | Record money operations | ✓ | ✓ | | |
+| `reports.view` | Dashboard and reports | ✓ | ✓ | | |
+| `settings.manage` | Shops, employees and settings | ✓ | | | |
+
+Roles can be changed and added. An employee can be limited to some shops. The server checks every right, not only the screens.
+
+## Reports
+
+Every report returns a table and can be limited by dates and shop. Supply prices, cost and profit are hidden without `products.cost`.
+
+| Section | Reports |
+|---|---|
+| Shop | Shop summary, Transactions, Sellers |
+| Products | Sales by product, by category, by brand, by supplier, Product performance, Stock on date, ABC analysis |
+| Warehouse | Received goods, Returns to suppliers, Transfers, Write-offs, Stocktaking results |
+| Customers | Customers, Customer purchases, Customer segments (RFM), Customer debts |
+| Marketing | Promotion results |
+| Finance | Profit and loss, Money movements |
+
+The Dashboard compares the chosen period with the one before it: net revenue, gross profit, receipts, average receipt, units, new customers, top products and sellers, payment types, low stock and total debt.
+
+## Offline selling
+
+- The till keeps the interface, the catalog and the open receipt on the device.
+- A sale made without a connection is queued and sent when the connection returns. Sending twice does not record it twice.
+- Offline sales cannot use returns, cashback, gift cards or credit.
+- The server always accepts the money that was really taken, even if a price changed meanwhile (this is written to the activity log) or stock goes below zero.
+- Each queued sale is sent only while the employee who made it is signed in.
+
+## Configuration
+
+All settings are environment variables. None is required on your own computer.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `4173` | Port of the web server |
+| `HOST` | `127.0.0.1` (`0.0.0.0` on Render) | Who can connect |
+| `DB_FILE` | `data/shop.db` | The database file |
+| `SETUP_CODE` | none | If set, needed to create the owner account |
+| `REPORT_BOT_TOKEN` | none | Telegram bot token for "Report to developer" messages |
+| `REPORT_CHAT_ID` | none | Telegram chat that receives them. Without both, reports are only saved |
+| `RENDER` | set by Render | Online mode: `DB_FILE` and `SETUP_CODE` become required |
+| `SAP_URL` | none | Service Layer address, such as `https://sap.example.com:50000` |
+| `SAP_COMPANY` | none | SAP company database |
+| `SAP_USER`, `SAP_PASSWORD` | none | SAP user for MG |
+
+### Phones and other tills
 
 By default only this computer can connect. To open it to the shop network:
 
@@ -39,28 +246,65 @@ Then open `http://<this computer's address>:4173` on the other devices. Over pla
 
 ## Online, on Render
 
-`render.yaml` describes everything: one web server in Frankfurt with a 5 GB disk. It needs a paid plan (in December 2026: $7 a month, plus $0.25 per GB of disk). **The free plan cannot be used: it has no disk, so every restart would delete the data.**
+[render.yaml](render.yaml) describes everything:
 
-1. Push this folder to a private GitHub repository.
+| | |
+|---|---|
+| Service | One web service, `mg`, in Frankfurt |
+| Plan | `0.5c-512mb` with a 5 GB disk at `/var/data` |
+| Node | 24.24.0 |
+| Build | `npm ci --include=dev && npm test && npm run build` |
+| Start | `npm start` |
+| Health check | `/api/state` |
+
+It needs a paid plan (in December 2026: $7 a month, plus $0.25 per GB of disk). **The free plan cannot be used: it has no disk, so every restart would delete the data.**
+
+1. Push this folder to a GitHub repository. Make it private if the code should not be public.
 2. In Render: New → Blueprint, choose the repository, Apply.
 3. When it is live, open the service → Environment and copy `SETUP_CODE`.
 4. Open the `onrender.com` address, enter the code and create the owner account. Add employees in Settings.
 
-Every later push to the main branch updates the site. It is unavailable for a few seconds each time. Keep one server only: the data is a file on its disk.
+Every later push to the main branch updates the site. A failing test or build stops the update. The site is unavailable for a few seconds each time. Keep one server only: the data is a file on its disk.
 
 ## SAP Business One
 
-MG can send every sale, return, repayment, stock document and money operation to SAP, and load products and prices from it. How each record is booked: [docs/sap.md](docs/sap.md).
+MG can send every sale, return, repayment, stock document and money operation to SAP, and load products and prices from it. How each record is booked, and the checklist for a test company: [docs/sap.md](docs/sap.md).
 
-It is off until the server has these settings (on Render: Environment) and an owner switches it on in the SAP section:
+It is off until the server has the `SAP_*` settings and an owner switches it on. **Use a test company first**, and a separate SAP user for MG, not a person's. The SAP page is [not in the menu yet](#screens).
 
-| Setting | Example |
-|---|---|
-| `SAP_URL` | `https://sap.example.com:50000` (Service Layer) |
-| `SAP_COMPANY` | the company database; **use a test company first** |
-| `SAP_USER`, `SAP_PASSWORD` | a separate SAP user for MG, not a person's |
+- A record and its place in the queue are saved together, so nothing is lost while SAP is away.
+- The queue is sent every 5 seconds. Without an answer it retries after 15 seconds, then 1, 5, 15 and 60 minutes.
+- Every document carries a unique `MG-…` number, so nothing is booked twice.
+- SAP owns product names and prices. MG owns sales.
 
-`npm run demo` uses a pretend SAP, so everything can be tried safely.
+## Connecting SAP through Admin Bot
+
+This is a second route to SAP, run by a separate service (`mgmg-api`) that reads sales and the catalog from MG. Its code and its full list of questions (`42-mg-sap.md`) are not in this repository, so the steps below have not been verified here.
+
+1. In MG, make a role with only **View all sales** and **View catalog**, and a user with that role.
+2. In Render, on `mgmg-api`, set:
+
+   | Setting | Value |
+   |---|---|
+   | `MG_SHOP_URL` | Address of this MG system |
+   | `MG_SHOP_LOGIN`, `MG_SHOP_PASSWORD` | The user from step 1 |
+   | `MG_SAP_WAREHOUSES` | Shop name and SAP warehouse pairs, such as `Shop A=WH_01;Shop B=WH_02` |
+   | `MG_SAP_CARD_CODE` | The SAP customer for walk-in buyers |
+   | `MG_SAP_PRICES_INCLUDE_VAT` | `yes` or `no`. MG treats its prices as including VAT |
+
+3. Type `/mgsap` in Admin Bot.
+
+**Use one route only.** If this one and MG's own [SAP sending](#sap-business-one) are both on, the same sale can be booked twice.
+
+### Open questions for accounting
+
+1. **Fiscal receipts:** MG's receipts are not fiscal (no online cash register). Where is the fiscal receipt made? This is the biggest tax question.
+2. Which SAP documents: one invoice per receipt, or one per shop per day? Does each SAP document create an e-invoice or cost a fee?
+3. Are MG prices with VAT or without? Which SAP tax group?
+4. Which SAP customer for walk-in buyers, and for named customers?
+5. Payments (cash, Uzcard, Humo, Click, Payme): enter them in SAP, or only in 1C? What about credit sales, gift cards and cashback?
+6. How are returns entered, and who approves them?
+7. Which SAP user posts, and when: each receipt, or once a day after accounting has checked?
 
 ## Your data
 
@@ -68,13 +312,134 @@ On Render the data is on the disk at `/var/data/shop.db`. Render keeps a daily s
 
 On your own computer everything is in `data/shop.db`, and **there is no automatic backup.** Use the same button, or stop the server before copying the file (or copy `shop.db`, `shop.db-wal` and `shop.db-shm` together).
 
-## Work on it
+The `data/` folder and `.env` are ignored by git.
 
-`npm run dev` runs with live reload, `npm test` runs the tests, `npm run typecheck` checks types.
+## Security
 
-- `server/core.ts` — the rules for sales, returns, stock and money
-- `server/reports.ts` — every report
-- `server/sap.ts` — the SAP queue and documents; `server/sap-practice.ts` is the pretend SAP
-- `server/app.ts` — the API and permission checks
-- `shared/pricing.ts` — discounts, used by both the server and the offline till
-- `src/` — the screens; `src/words.ts` holds the translations
+- Passwords are stored as salted `scrypt` hashes, at least 8 characters.
+- Sessions last 14 days, in an `HttpOnly`, `SameSite=Strict` cookie, `Secure` over HTTPS. Only a hash of the token is stored.
+- After 5 wrong passwords a login waits one minute.
+- Changing requests must be JSON and come from the same origin.
+- Frames are blocked, and HTTPS is enforced (HSTS) online.
+- Changing an employee's password or switching them off ends their sessions.
+- SAP login details live only in server settings, never in a backup or on a screen.
+- Online, the setup code stops a stranger from creating the owner account.
+
+## Architecture
+
+| Part | Used |
+|---|---|
+| Server | Node.js 24+, running TypeScript directly, [Hono](https://hono.dev) |
+| Database | SQLite, built into Node (`node:sqlite`), WAL mode |
+| Interface | React 19, plain CSS, Lucide icons, Manrope font |
+| Build | Vite 8, TypeScript 7 |
+| Offline | Service worker for the interface, IndexedDB for data and queued sales |
+| Tests | Node's own test runner |
+
+```
+server/
+  index.ts          starts the server, the SAP worker and serves the interface
+  app.ts            the API and permission checks
+  core.ts           rules for sales, returns, stock, money and customers
+  db.ts             tables, transactions, password and token hashing
+  reports.ts        every report and the dashboard
+  sap.ts            the SAP queue and documents
+  sap-practice.ts   the pretend SAP
+  demo.ts           sample data
+shared/
+  pricing.ts        discounts, used by the server and the offline till
+  permissions.ts    the list of rights
+src/
+  main.tsx          sign-in, menu and routing
+  pos.tsx           the till
+  sales.tsx         all sales, receipts, returns, shifts
+  products.tsx      catalog
+  import.tsx        loading products from a file
+  inventory.tsx     stocktaking screen
+  warehouse.tsx     warehouse documents and suppliers
+  customers.tsx     customers and debts
+  marketing.tsx     promotions, loyalty, gift cards
+  reports.tsx       dashboard, cash operations, reports
+  sap.tsx           the SAP section
+  settings.tsx      settings
+  account.tsx       my account
+  ui.tsx            shared controls
+  charts.tsx        charts
+  print.tsx         receipts, price tags, printed reports
+  xlsx.ts           reading and writing Excel and CSV
+  lib.ts            server calls, offline store, formatting
+  i18n.ts, words.ts translations
+public/             icon, manifest, service worker
+test/               tests
+docs/               BILLZ comparison and SAP details
+```
+
+## Database
+
+One SQLite file. Tables are created at start, and columns added in later versions are added to an existing file.
+
+| Group | Tables |
+|---|---|
+| Access | `users`, `roles`, `sessions`, `audit` |
+| Shops | `shops`, `cashboxes`, `shifts`, `settings`, `counters` |
+| Catalog | `products`, `categories`, `brands`, `suppliers`, `prices`, `photos`, `bundle_items` |
+| Stock | `stock`, `movements`, `documents`, `document_items` |
+| Sales | `orders`, `order_items`, `held`, `held_items` |
+| Money | `cash_ops`, `payment_types`, `fin_categories`, `debts` |
+| Marketing | `customers`, `customer_notes`, `loyalty`, `promos`, `gift_cards`, `gift_uses` |
+| SAP | `sap_queue` |
+
+`movements` records every stock change, so stock on any past date can be rebuilt.
+
+## API
+
+Used by the interface. It is not a public API and may change. Bodies and answers are JSON; errors are `{ "error": "..." }`. Everything except `state`, `setup`, `login` and `logout` needs a signed-in session.
+
+| Area | Endpoints |
+|---|---|
+| Sign in | `GET /api/state` · `POST /api/setup`, `/api/login`, `/api/logout` |
+| Account | `GET /api/account` · `POST /api/account/password`, `/api/account/sign-out-others` |
+| Start data | `GET /api/boot`, `/api/catalog` · `GET /api/backup` (owner) |
+| Products | `GET /api/products/:id` · `POST /api/products`, `/api/products/import`, `/api/products/:id/photos` |
+| Photos | `GET /api/photos/:id/:size` · `POST /api/photos/:id/main` · `DELETE /api/photos/:id` |
+| Small lists | `POST /api/lists/:list` · `DELETE /api/lists/:list/:id` (`categories`, `brands`, `suppliers`, `fin_categories`, `payment_types`, `cashboxes`) |
+| Warehouse | `GET /api/documents`, `/api/documents/:id`, `/api/suppliers` · `POST /api/documents`, `/api/documents/:id/:action` (`send`, `finish`, `cancel`) |
+| Till | `POST /api/sales/quote`, `/api/sales` · `GET /api/sales`, `/api/sales/:id` · `GET`, `POST /api/held` · `DELETE /api/held/:id` |
+| Shifts and money | `GET /api/shifts`, `/api/money` · `POST /api/shifts/open`, `/api/shifts/close`, `/api/money` |
+| Customers | `GET`, `POST /api/customers` · `GET /api/customers/:id` · `POST /api/customers/:id/notes` |
+| Debts | `GET /api/debts`, `/api/debts/repayments` · `POST /api/debts/repay` |
+| Marketing | `GET`, `POST /api/promos` · `POST /api/loyalty` · `GET`, `POST /api/gift-cards` · `GET /api/gift-cards/:code` · `POST /api/gift-cards/sell` |
+| Reports | `GET /api/dashboard`, `/api/reports/:name` |
+| Settings | `GET`, `POST /api/settings` · `POST /api/shops`, `/api/roles`, `/api/users` |
+| SAP | `GET /api/sap`, `/api/sap/codes` · `POST /api/sap/codes`, `/config`, `/send`, `/skip`, `/check`, `/pull`, `/compare` |
+
+## Development
+
+| Command | Does |
+|---|---|
+| `npm run dev` | Runs with live reload |
+| `npm test` | Runs the tests |
+| `npm run typecheck` | Checks types |
+| `npm run build` | Checks types and builds the interface into `dist/` |
+| `npm start` | Runs the built system |
+| `npm run demo` | Sample data and a pretend SAP |
+
+Tests cover the business rules (`core.test.ts`), the API and permissions (`api.test.ts`), SAP (`sap.test.ts`) and translations (`words.test.ts`).
+
+Texts are written in English in the code. Russian and Uzbek are in `src/words.ts`, and a test fails if a text on screen has no translation.
+
+## Limits
+
+Not built, because they need an outside account, contract or device:
+
+- Fiscal receipts (OFD / online cash register)
+- Charging through Click, Payme, Uzum or card terminals
+- SMS campaigns and Telegram bots
+- Product marking (Asl Belgisi) and GS1 lookup
+- Online shop and marketplace connections, public API
+
+Also not there: editing a finished sale, limiting which devices may sign in, birthday greetings, partner vouchers, selling by amount without a catalogue, prices in other currencies, wholesale prices, native mobile or desktop apps.
+
+SAP limits: serial and batch numbers are not supported, repricing in MG is not sent to SAP, and records made while SAP was off are never sent.
+
+Lists on screen are capped: 1000 receipts in All sales, 500 warehouse documents of each kind.

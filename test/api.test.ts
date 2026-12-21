@@ -105,3 +105,60 @@ test('online setup needs the code, and only an owner can download the data', asy
   assert.equal((await other('POST', '/api/login', { login: 'boss', password: 'test-password' })).status, 200);
   assert.equal((await other('GET', '/api/backup')).status, 403);
 });
+
+test('a report to the developer is saved first, then delivered', async () => {
+  const got: string[] = [], db = new Db(':memory:');
+  let down = false;
+  const api = client(createApp(db, { report: async (text) => { if (down) throw new Error('offline'); got.push(text); } }));
+  await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'Olim', login: 'owner', password: 'test-password' });
+  assert.equal((await api('POST', '/api/problems', { text: '  ' })).status, 400);
+  assert.deepEqual((await api('POST', '/api/problems', { text: 'Till froze', page: 'sales/new' })).data, { sent: true });
+  assert.equal(got[0], 'T\nOlim · /sales/new\n\nTill froze');
+  down = true;
+  assert.deepEqual((await api('POST', '/api/problems', { text: 'Again' })).data, { sent: false });
+  assert.deepEqual((await api('GET', '/api/problems')).data.map((r: any) => [r.text, r.sent]), [['Again', 0], ['Till froze', 1]]);
+});
+
+test('a file can become a draft order, without stock, barcodes or repeats', async () => {
+  const db = new Db(':memory:'), api = client(createApp(db));
+  await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  const boot = (await api('GET', '/api/boot')).data, shop = boot.shops[0].id;
+  await api('POST', '/api/lists/suppliers', { name: 'Maker' });
+  const supplier_id = (await api('GET', '/api/boot')).data.suppliers[0].id;
+  const send = (rows: unknown[]) => api('POST', '/api/products/import', { shop_id: shop, rows, options: { order: { supplier_id }, barcodes: false, skus: true } });
+  assert.equal((await send([{ name: 'Band', retail: '500' }])).status, 400);
+  assert.equal((await api('GET', '/api/catalog')).data.products.length, 0, 'a refused file leaves nothing behind');
+  assert.equal((await send([{ name: 'Band', retail: '500', supply: '200', qty: '4' }])).status, 200);
+  const p = (await api('GET', '/api/catalog')).data.products[0];
+  assert.deepEqual([p.qty, p.barcode, p.sku], [0, null, 'A-000001']);
+  const [doc] = (await api('GET', '/api/documents?type=order')).data;
+  assert.deepEqual([doc.status, doc.ordered, doc.received, doc.supplier], ['draft', 4, 0, 'Maker']);
+});
+
+test('catalog lists delete softly, renaming reaches variations, and bulk changes apply to all', async () => {
+  const db = new Db(':memory:'), api = client(createApp(db));
+  await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  const category = (await api('POST', '/api/lists/categories', { name: 'Shoes' })).data.id;
+  const field = (await api('POST', '/api/lists/characteristics', { name: 'Box number' })).data.id;
+  const made = await api('POST', '/api/products', { name: 'Boot', category_id: category, retail: 100, is_variative: 1, traits: { [field]: 'B-7' }, variations: [{ attributes: { Size: '41' } }, { attributes: { Size: '42' } }] });
+  assert.equal(made.status, 200);
+  const list = async (name: string) => (await api('GET', '/api/boot')).data[name];
+  const rows = async () => (await api('GET', '/api/catalog')).data.products.filter((p: any) => !p.is_variative);
+  const [size] = await list('attributes');
+  assert.equal(size.name, 'Size');
+  await api('POST', '/api/lists/attributes', { id: size.id, name: 'EU size' });
+  assert.deepEqual((await rows()).map((p: any) => [p.attributes, p.traits]), [[{ 'EU size': '41' }, { [field]: 'B-7' }], [{ 'EU size': '42' }, { [field]: 'B-7' }]]);
+
+  assert.equal((await api('DELETE', `/api/lists/categories/${category}`, {})).status, 200);
+  assert.equal((await list('categories'))[0].deleted, 1);
+  assert.equal((await rows())[0].category_id, category, 'products keep a deleted category');
+  await api('POST', '/api/lists/categories', { id: category, deleted: 0 });
+  assert.equal((await list('categories'))[0].deleted, 0);
+
+  const brand_id = (await api('POST', '/api/lists/brands', { name: 'Acme' })).data.id, ids = (await rows()).map((p: any) => p.id);
+  assert.equal((await api('POST', '/api/products/bulk', { ids: [...ids, 'missing'], set: { brand_id } })).status, 404);
+  assert.equal((await rows())[0].brand_id, null, 'one bad product changes nothing');
+  assert.equal((await api('POST', '/api/products/bulk', { ids, set: { brand_id, archived: 1 } })).status, 200);
+  assert.deepEqual((await rows()).map((p: any) => [p.brand_id, p.archived]), [[brand_id, 1], [brand_id, 1]]);
+  assert.equal((await api('POST', '/api/products/bulk', { ids, set: {} })).status, 400);
+});

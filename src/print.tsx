@@ -39,3 +39,13 @@ export function Bars({ code }: { code: string }) {
 export function printLabels(list: { p: Any; n: number }[], company: string) {
   printNode(<div className="labels">{list.flatMap(({ p, n }) => Array.from({ length: n }, (_, i) => <div className="label" key={`${p.id}-${i}`}><small>{company}</small><p>{p.name}</p><b>{num(p.retail)}</b><Bars code={p.barcode ?? ''} /></div>))}</div>, 'size:58mm 40mm;margin:0');
 }
+
+/** A plain A4 report; the browser's print window can save it as PDF. */
+export function printReport(title: string, sub: string, totals: [string, string][], head: string[] = [], rows: (string | number)[][] = []) {
+  printNode(
+    <div className="report">
+      <h1>{title}</h1><p>{sub}</p>
+      <table><tbody>{totals.map(([k, v], i) => <tr key={i}><td>{k}</td><th>{v}</th></tr>)}</tbody></table>
+      {rows.length > 0 && <table><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{typeof v === 'number' ? num(v) : v}</td>)}</tr>)}</tbody></table>}
+    </div>, 'size:A4;margin:12mm');
+}

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, CreditCard, HandCoins, Minus, Pause, QrCode, Percent, Plus, ShoppingCart, Trash2, UserRound, X } from 'lucide-react';
+import { Banknote, CreditCard, HandCoins, History, MessageSquarePlus, Minus, Pause, QrCode, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
 import { priceCart, type Manual, type Promo } from '../shared/pricing.ts';
 import { t } from './i18n.ts';
 import { ApiError, dateTime, del, enqueue, get, load, localDay, num, post, q3, qs, store, uuid, type Any } from './lib.ts';
-import { Confirm, Empty, Field, Loading, matches, Modal, Money, Photo, Qty, ScanButton, Scanner, Select, Text, useAct, useApp, words } from './ui.tsx';
+import { Confirm, Empty, Field, Loading, matches, Modal, Money, Photo, Qty, ScanButton, Scanner, Select, Tabs, Text, useAct, useApp, words } from './ui.tsx';
 import { CustomerForm } from './customers.tsx';
 import { printReceipt } from './print.tsx';
 
@@ -18,7 +18,7 @@ export function Pos() {
   const till = tills.find((b: Any) => b.id === tillId) ?? tills[0];
   const [cat, setCat] = useState<Catalog | null>(null), [err, setErr] = useState<string | null>(null);
   const [cart, setCart] = useState<Cart>(newCart), [ready, setReady] = useState(false);
-  const [q, setQ] = useState(''), [group, setGroup] = useState(''), [dlg, setDlg] = useState<string | null>(null), [open, setOpen] = useState(false), [line, setLine] = useState<number | null>(null);
+  const [q, setQ] = useState(''), [dlg, setDlg] = useState<string | null>(null), [line, setLine] = useState<number | null>(null), client = useRef<HTMLButtonElement>(null), rebate = useRef<HTMLInputElement>(null), keys = useRef<(e: KeyboardEvent) => void>(() => {});
   const [quote, setQuote] = useState<Any | null>(null), [quoteErr, setQuoteErr] = useState(''), box = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
@@ -29,6 +29,9 @@ export function Pos() {
   // The open receipt is kept on the device, so a reload or a power cut does not lose it.
   useEffect(() => { let on = true; setReady(false); setCat(null); void refresh(); void load<Cart>(`cart:${shop}`).catch(() => null).then((c) => { if (on) { setCart(c ?? newCart()); setReady(true); } }); return () => { on = false; }; }, [shop]);
   useEffect(() => { if (ready) void store(`cart:${shop}`, cart).catch(() => {}); }, [cart, ready]);
+
+  // Shortcuts: / search, J customer, K discount, L pay, O hold.
+  useEffect(() => { const h = (e: KeyboardEvent) => keys.current(e); addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, []);
 
   const by = useMemo(() => new Map((cat?.products ?? []).map((p) => [p.id, p])), [cat]);
   const stocked = (p: Any) => (p.type === 'product' ? q3(p.qty - p.held) : null);
@@ -60,11 +63,10 @@ export function Pos() {
   const remove = (id: string) => setCart((c) => ({ ...c, lines: c.lines.filter((l) => l.product_id !== id) }));
   const scan = (code: string) => { const p = cat?.products.find((x) => x.barcode === code.trim() && !x.is_variative && !x.archived); if (p) { add(p); setQ(''); } return !!p; };
 
-  const shown = useMemo(() => {
+  const hits = useMemo(() => {
     const w = words(q);
-    return (cat?.products ?? []).filter((p) => !p.is_variative && !p.archived && (!group || p.category_id === group) && (!w.length || matches(p, w)));
-  }, [cat, q, group]);
-  const groups = boot.categories.filter((c: Any) => cat?.products.some((p) => p.category_id === c.id));
+    return w.length ? (cat?.products ?? []).filter((p) => !p.is_variative && !p.archived && matches(p, w)).slice(0, 8) : [];
+  }, [cat, q]);
 
   if (!cat) return <Loading error={err} retry={refresh} />;
   if (!till) return <Empty>{t('This shop has no till. Add one in Settings.')}</Empty>;
@@ -72,65 +74,73 @@ export function Pos() {
 
   const count = q3(lines.reduce((s, l) => s + (Number(l.qty) || 0), 0));
   const canPay = (lines.length > 0 || !!cart.returns) && !badQty && !quoteErr && due !== null && (!online || !!quote);
-  const cartView = (
-    <section className={`cart ${open ? 'open' : ''}`} aria-label={t('Receipt')}>
-      <header>
-        <button className="btn grow left" onClick={() => setDlg('customer')}><UserRound size={18} aria-hidden /><span className="cut">{cart.customer ? cart.customer.name : t('Add customer')}</span>{!!cart.customer && cart.customer.loyalty?.percent > 0 && <small>{cart.customer.loyalty.percent}%</small>}</button>
-        {cart.customer && <button className="icon" aria-label={t('Remove customer')} onClick={() => setCart({ ...cart, customer: null })}><X size={18} /></button>}
-        <button className="icon only-mobile" aria-label={t('Close receipt')} onClick={() => setOpen(false)}><X size={20} /></button>
-      </header>
-      <ul className="lines">
-        {cart.returns && <li className="ret"><b>{t('Return from receipt')} #{cart.returns.number}</b>{cart.returns.items.map((r) => <div key={r.item_id}><span>{r.name}</span><span>× {num(r.qty)}</span></div>)}<button className="link" onClick={() => setCart({ ...cart, returns: null })}>{t('Remove the return')}</button></li>}
-        {lines.map((l, i) => {
-          const p = by.get(l.product_id)!, x = local.lines[i], left = stocked(p);
-          return (
-            <li key={l.product_id}>
-              <Photo id={p.photo} />
-              <button className="line-name" onClick={() => setLine(i)}><span>{p.name}</span><small>{num(p.retail)}{x.base !== x.total && <em> −{num(x.base - x.total)}</em>}{left !== null && Number(l.qty) > left && !cart.held_id && <strong> {t('In stock')}: {num(left)}</strong>}</small></button>
-              <div className="stepper"><button aria-label={t('Less')} onClick={() => (Number(l.qty) > 1 ? setLineAt(p.id, { qty: q3(Number(l.qty) - 1) }) : remove(p.id))}>{Number(l.qty) > 1 ? <Minus size={16} /> : <Trash2 size={16} />}</button><Qty aria-label={`${t('Quantity')}: ${p.name}`} value={l.qty} divisible={!!p.divisible} onChange={(qty) => setLineAt(p.id, { qty })} /><button aria-label={t('More of this')} onClick={() => setLineAt(p.id, { qty: q3(Number(l.qty || 0) + 1) })}><Plus size={16} /></button></div>
-              <b className="sum">{num(x.total)}</b>
-            </li>
-          );
-        })}
-        {!lines.length && !cart.returns && <li className="hint">{t('Scan a barcode or tap a product to start a receipt.')}</li>}
-      </ul>
-      <footer>
-        <div className="tools">
-          <button className="btn" onClick={() => setDlg('discount')}><Percent size={16} aria-hidden />{t('Discount')}</button>
-          <button className="btn" disabled={!online} onClick={() => setDlg(lines.length && !cart.returns ? 'hold' : 'held')}><Pause size={16} aria-hidden />{t(lines.length && !cart.returns ? 'Hold' : 'Held receipts')}</button>
-          {(lines.length > 0 || cart.returns) && <button className="btn" onClick={() => setDlg('clear')}><Trash2 size={16} aria-hidden />{t('Clear')}</button>}
-        </div>
-        <dl>{local.discount > 0 && <><div><dt>{t('Before discount')}</dt><dd>{num(local.subtotal)}</dd></div><div><dt>{t('Discount')}</dt><dd>−{num(local.discount)}</dd></div></>}
-          {!!quote && quote.returned > 0 && <div><dt>{t('Returned goods')}</dt><dd>−{num(quote.returned)}</dd></div>}{!!quote && quote.returned_cashback > 0 && <div><dt>{t('Back to cashback')}</dt><dd>{num(quote.returned_cashback)}</dd></div>}{!!quote && quote.returned_debt > 0 && <div><dt>{t('Taken off the debt')}</dt><dd>{num(quote.returned_debt)}</dd></div>}</dl>
-        {quoteErr && <p className="error" role="alert">{t(quoteErr)}</p>}
-        <button className="btn primary pay" disabled={!canPay} onClick={() => setDlg('pay')}><span>{t(due !== null && due < 0 ? 'Give back' : 'Pay')}</span><b>{due === null ? '…' : num(Math.abs(due))}</b></button>
-      </footer>
-    </section>
-  );
+  const holding = lines.length > 0 && !cart.returns;
+  const pick = (p: Any) => { add(p); setQ(''); box.current?.focus(); };
+  const rebateType = cart.manual?.type ?? 'percent';
+  keys.current = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as Element).tagName) || document.querySelector('dialog[open]')) return;
+    const k = e.code;
+    if (k === 'Slash') box.current?.focus(); else if (k === 'KeyJ') client.current?.click(); else if (k === 'KeyK') rebate.current?.focus(); else if (k === 'KeyL' && canPay) setDlg('pay'); else if (k === 'KeyO' && holding && online) setDlg('hold'); else return;
+    e.preventDefault();
+  };
   return (
     <div className="pos">
       <section className="shelf">
         <div className="shelf-top">
-          <div className="search"><input ref={box} autoFocus type="search" value={q} placeholder={t('Scan or search')} aria-label={t('Scan or search')} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !scan(q)) { if (shown.length === 1) { add(shown[0]); setQ(''); } else if (!shown.length) toast(t('Nothing found'), true); } }} /><ScanButton onClick={() => setDlg('scan')} /></div>
+          <div className="picker grow">
+            <div className="search big"><Search size={18} aria-hidden /><input ref={box} autoFocus type="search" value={q} placeholder={t('Scan or search')} aria-label={t('Scan or search')} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !scan(q)) { if (hits.length === 1) pick(hits[0]); else if (q.trim() && !hits.length) toast(t('Nothing found'), true); } }} /><ScanButton onClick={() => setDlg('scan')} /></div>
+            {hits.length > 0 && <ul className="hits">{hits.map((p) => { const left = stocked(p); return <li key={p.id}><button onClick={() => pick(p)}><span>{p.name}<small>{p.barcode}</small></span><span className="r"><b>{num(p.retail)}</b><small className={left !== null && left <= 0 ? 'neg' : ''}>{left === null ? t(p.type === 'bundle' ? 'Bundle' : 'Service') : `${num(left)} ${t(p.unit)}`}</small></span></button></li>; })}</ul>}
+          </div>
+          <button className="btn square" disabled={!online} title={t('Held receipts')} aria-label={t('Held receipts')} onClick={() => setDlg('held')}><History size={20} aria-hidden /></button>
           {tills.length > 1 && <Select aria-label={t('Till')} value={till.id} options={tills} onChange={(v) => { localStorage.setItem('till', v); setTillId(v); }} />}
         </div>
-        {groups.length > 0 && <div className="chips"><button aria-pressed={!group} onClick={() => setGroup('')}>{t('All')}</button>{groups.map((g: Any) => <button key={g.id} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.name}</button>)}</div>}
-        {shown.length ? <div className="grid">{shown.slice(0, 120).map((p) => { const left = stocked(p), n = lines.find((l) => l.product_id === p.id)?.qty; return <button key={p.id} className={left !== null && left <= 0 ? 'tile out' : 'tile'} onClick={() => add(p)}>{p.photo && <img src={`/api/photos/${p.photo}/thumb`} alt="" loading="lazy" />}<span className="tile-name">{p.name}</span><span className="tile-foot"><b>{num(p.retail)}</b><small>{left === null ? t(p.type === 'bundle' ? 'Bundle' : 'Service') : `${num(left)} ${t(p.unit)}`}</small></span>{n ? <i>{num(n)}</i> : null}</button>; })}</div>
-          : <Empty>{cat.products.length ? t('Nothing found') : t('There are no products yet. Add them in Products.')}</Empty>}
+        <div className="cart-head"><h1>{t('Cart')}</h1><span className="count">{num(count)}</span>{(lines.length > 0 || cart.returns) && <button className="btn" onClick={() => setDlg('clear')}><Trash2 size={16} aria-hidden />{t('Clear')}</button>}</div>
+        <div className="basket">
+          <ul className="lines">
+            {cart.returns && <li className="ret"><b>{t('Return from receipt')} #{cart.returns.number}</b>{cart.returns.items.map((r) => <div key={r.item_id}><span>{r.name}</span><span>× {num(r.qty)}</span></div>)}<button className="link" onClick={() => setCart({ ...cart, returns: null })}>{t('Remove the return')}</button></li>}
+            {lines.map((l, i) => {
+              const p = by.get(l.product_id)!, x = local.lines[i], left = stocked(p);
+              return (
+                <li key={l.product_id}>
+                  <Photo id={p.photo} />
+                  <button className="line-name" onClick={() => setLine(i)}><span>{p.name}</span><small>{num(p.retail)}{x.base !== x.total && <em> −{num(x.base - x.total)}</em>}{left !== null && Number(l.qty) > left && !cart.held_id && <strong> {t('In stock')}: {num(left)}</strong>}</small></button>
+                  <div className="stepper"><button aria-label={t('Less')} onClick={() => (Number(l.qty) > 1 ? setLineAt(p.id, { qty: q3(Number(l.qty) - 1) }) : remove(p.id))}>{Number(l.qty) > 1 ? <Minus size={16} /> : <Trash2 size={16} />}</button><Qty aria-label={`${t('Quantity')}: ${p.name}`} value={l.qty} divisible={!!p.divisible} onChange={(qty) => setLineAt(p.id, { qty })} /><button aria-label={t('More of this')} onClick={() => setLineAt(p.id, { qty: q3(Number(l.qty || 0) + 1) })}><Plus size={16} /></button></div>
+                  <b className="sum">{num(x.total)}</b>
+                </li>
+              );
+            })}
+          </ul>
+          {!lines.length && !cart.returns && <div className="basket-empty"><b>{t('The cart is empty')}</b><p>{t('Press “/” to search for products, or scan them')}</p></div>}
+        </div>
       </section>
-      {cartView}
-      <button className="btn primary cart-bar" onClick={() => setOpen(true)}><ShoppingCart size={20} aria-hidden /><span>{num(count)}</span><b>{due === null ? '…' : num(due)}</b></button>
+      <aside className="checkout" aria-label={t('Receipt')}>
+        <div className="box-head"><span>{t('Customer')} <kbd>J</kbd></span></div>
+        <div className="row"><button ref={client} className="btn grow left" onClick={() => setDlg('customer')}><UserRound size={18} aria-hidden /><span className="cut">{cart.customer ? cart.customer.name : t('Name, phone or card')}</span>{!!cart.customer && cart.customer.loyalty?.percent > 0 && <small>{cart.customer.loyalty.percent}%</small>}</button>
+          {cart.customer && <button className="icon" aria-label={t('Remove customer')} onClick={() => setCart({ ...cart, customer: null })}><X size={18} /></button>}</div>
+        <div className="box-head"><span>{t('Discount')} <kbd>K</kbd></span><button className="link" onClick={() => setDlg('discount')}>{cart.promo || t('Promo code')}</button></div>
+        {can('sales.discount') && <><div className="row"><input ref={rebate} className="grow" inputMode="decimal" aria-label={t('Discount')} placeholder={t('Enter a discount')} value={cart.manual?.value || ''} onChange={(e) => { const v = Number(e.target.value.replace(/\D/g, '')); setCart({ ...cart, manual: v ? { type: rebateType, value: rebateType === 'percent' ? Math.min(100, v) : v } : null }); }} />
+          <Tabs value={rebateType} onChange={(type) => setCart({ ...cart, manual: { type: type as Manual['type'], value: 0 } })} items={[['percent', '%'], ['amount', 'UZS']]} /></div>
+        <div className="quick">{[15, 30, 50, 75].map((v) => <button key={v} aria-pressed={rebateType === 'percent' && cart.manual?.value === v} onClick={() => setCart({ ...cart, manual: cart.manual?.type === 'percent' && cart.manual.value === v ? null : { type: 'percent', value: v } })}>{v}%</button>)}</div></>}
+        <button className="btn note-btn" onClick={() => setDlg('discount')}><MessageSquarePlus size={18} aria-hidden /><span className="cut">{cart.comment || t('Add a note')}</span></button>
+        <div className="totals-box">
+          <dl><div><dt>{t('Subtotal')}</dt><dd>{num(local.subtotal)} UZS</dd></div><div><dt>{t('Discount')}</dt><dd>{num(local.discount)} UZS</dd></div>
+            {!!quote && quote.returned > 0 && <div><dt>{t('Returned goods')}</dt><dd>−{num(quote.returned)}</dd></div>}{!!quote && quote.returned_cashback > 0 && <div><dt>{t('Back to cashback')}</dt><dd>{num(quote.returned_cashback)}</dd></div>}{!!quote && quote.returned_debt > 0 && <div><dt>{t('Taken off the debt')}</dt><dd>{num(quote.returned_debt)}</dd></div>}</dl>
+          {quoteErr && <p className="error" role="alert">{t(quoteErr)}</p>}
+          <button className="btn primary pay" disabled={!canPay} onClick={() => setDlg('pay')}><span>{t(due !== null && due < 0 ? 'Give back' : 'Pay')} <kbd>L</kbd></span><b>{due === null ? '…' : num(Math.abs(due))} UZS</b></button>
+          <button className="btn hold" disabled={!holding || !online} onClick={() => setDlg('hold')}><Pause size={16} aria-hidden />{t('Hold')} <kbd>O</kbd></button>
+        </div>
+      </aside>
 
       {dlg === 'scan' && <Scanner onClose={() => setDlg(null)} onCode={(c) => { setDlg(null); if (!scan(c)) toast(`${t('Nothing found')}: ${c}`, true); }} />}
       {dlg === 'clear' && <Confirm text={t('Clear this receipt?')} yes={t('Clear')} onClose={() => setDlg(null)} onYes={() => setCart(newCart())} />}
       {dlg === 'customer' && <PickCustomer onClose={() => setDlg(null)} onPick={(customer) => { setCart({ ...cart, customer }); setDlg(null); }} />}
       {dlg === 'discount' && <Discount cart={cart} onClose={() => setDlg(null)} onSave={(x) => { setCart({ ...cart, ...x }); setDlg(null); }} />}
-      {dlg === 'hold' && <Hold cart={cart} shop={shop} onClose={() => setDlg(null)} onDone={() => { setCart(newCart()); setDlg(null); setOpen(false); void refresh(); }} />}
+      {dlg === 'hold' && <Hold cart={cart} shop={shop} onClose={() => setDlg(null)} onDone={() => { setCart(newCart()); setDlg(null); void refresh(); }} />}
       {dlg === 'held' && <Held shop={shop} onClose={() => setDlg(null)} onPick={(h) => { setCart({ ...newCart(), ...h.cart, held_id: h.id, ref: uuid() }); setDlg(null); }} />}
       {line !== null && lines[line] && <LineEdit line={lines[line]} product={by.get(lines[line].product_id)!} onClose={() => setLine(null)} onSave={(x) => { setLineAt(lines[line].product_id, x); setLine(null); }} />}
       {dlg === 'pay' && due !== null && <Pay due={due} cart={cart} quote={quote} onClose={() => setDlg(null)} onHold={lines.length && !cart.returns && online ? () => setDlg('hold') : undefined} onPay={async (pay) => {
         const body = { ...saleBody(), ...pay };
-        const finish = () => { setCart(newCart()); setOpen(false); setDlg(null); void refresh(); setTimeout(() => box.current?.focus(), 50); };
+        const finish = () => { setCart(newCart()); setDlg(null); void refresh(); setTimeout(() => box.current?.focus(), 50); };
         try { const r = await post('/sales', body); finish(); return { id: r.id, number: r.number }; }
         catch (e) {
           if (!(e as ApiError).offline || cart.returns || pay.cashback || pay.gift || pay.debt) throw e;
@@ -138,7 +148,7 @@ export function Pos() {
           const sold = new Map(lines.map((l) => [l.product_id, Number(l.qty)]));
           const next = { ...cat, products: cat.products.map((p) => (sold.has(p.id) && p.type === 'product' ? { ...p, qty: q3(p.qty - sold.get(p.id)!) } : p)) };
           setCat(next); await store(`catalog:${shop}`, next).catch(() => {});
-          dispatchEvent(new Event('sale-queued')); setCart(newCart()); setOpen(false); setDlg(null);
+          dispatchEvent(new Event('sale-queued')); setCart(newCart()); setDlg(null);
           return { id: null, number: null };
         }
       }} />}
@@ -149,7 +159,7 @@ export function Pos() {
 function OpenShift({ till, onDone }: { till: Any; onDone: () => Promise<void> }) {
   const { can } = useApp(), { act, busy } = useAct(), [v, setV] = useState<number | ''>('');
   if (!can('shift.manage')) return <Empty>{t('The shift is closed. Ask an employee who can open it.')}</Empty>;
-  return <form className="card narrow" onSubmit={(e) => { e.preventDefault(); void act(async () => { await post('/shifts/open', { cashbox_id: till.id, opening: v || 0 }); await onDone(); }); }}><h1>{t('Open a shift')}</h1><p>{till.name}</p><Field label={t('Cash in the drawer now')}><Money autoFocus value={v} onChange={setV} placeholder="0" /></Field><button className="btn primary big" disabled={busy}>{t('Open shift')}</button></form>;
+  return <form className="card narrow" onSubmit={(e) => { e.preventDefault(); void act(async () => { await post('/shifts/open', { cashbox_id: till.id, opening: v || 0 }); await onDone(); }, 'The shift is open'); }}><h1>{t('Open a shift')}</h1><p>{till.name}</p><Field label={t('Cash in the drawer now')}><Money autoFocus value={v} onChange={setV} placeholder="0" /></Field><button className="btn primary big" disabled={busy}>{t('Open shift')}</button></form>;
 }
 
 function PickCustomer({ onPick, onClose }: { onPick: (c: Any) => void; onClose: () => void }) {

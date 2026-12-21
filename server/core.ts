@@ -119,12 +119,13 @@ export function saveProduct(db: Db, u: User, d: Row): string {
     const type = old?.type ?? d.type ?? 'product';
     const variative = old ? old.is_variative : d.is_variative ? 1 : 0;
     need(['product', 'service', 'bundle'].includes(type), 'Unknown product type');
-    const barcode = String(d.barcode ?? '').trim() || (variative ? null : old?.barcode ?? ean13(db.next('barcode')));
+    const barcode = String(d.barcode ?? '').trim() || (variative || d.no_barcode ? null : old?.barcode ?? ean13(db.next('barcode')));
     const clash = barcode && db.get('SELECT name FROM products WHERE barcode=? AND id<>?', barcode, pid);
     if (clash) throw new AppError(`Barcode ${barcode} already belongs to ${clash.name}`, 409);
     const row = {
       name: d.name.trim(), sku: String(d.sku ?? '').trim(), barcode, category_id: d.category_id || null, brand_id: d.brand_id || null, supplier_id: d.supplier_id || null,
       unit: d.unit || 'pcs', divisible: d.divisible ? 1 : 0, description: d.description ?? '', attributes: JSON.stringify(d.attributes ?? {}),
+      traits: d.traits === undefined ? old?.traits ?? '{}' : JSON.stringify(d.traits),
       vat: d.vat === undefined ? old?.vat ?? null : vatRate(d.vat), min_stock: Number(d.min_stock) || 0, archived: d.archived ? 1 : 0,
     };
     if (old) db.update('products', pid, row);
@@ -147,23 +148,45 @@ export function saveProduct(db: Db, u: User, d: Row): string {
         db.insert('bundle_items', { bundle_id: pid, product_id: x.product_id, qty: qtyOf(x.qty) });
       }
     }
+    // A property typed on a product joins the list in catalog management.
+    for (const name of Object.keys(d.attributes ?? {})) if (!db.get('SELECT 1 FROM attributes WHERE name=?', name)) db.insert('attributes', { id: id(), name });
     for (const v of d.variations ?? []) {
       const label = Object.values(v.attributes ?? {}).filter(Boolean).join(' / ');
       need(label, 'Every variation needs an attribute value');
-      saveProduct(db, u, { ...row, attributes: v.attributes, name: `${row.name} / ${label}`, barcode: v.barcode, sku: v.sku || row.sku, parent_id: pid, retail: v.retail ?? d.retail, supply: v.supply ?? d.supply });
+      saveProduct(db, u, { ...row, traits: d.traits, attributes: v.attributes, name: `${row.name} / ${label}`, barcode: v.barcode, sku: v.sku || row.sku, parent_id: pid, retail: v.retail ?? d.retail, supply: v.supply ?? d.supply });
     }
     if (!old) db.audit(u.id, 'product.create', row.name);
     return pid;
+  });
+}
+/** One change applied to many products at once. */
+export function bulkProducts(db: Db, u: User, ids: string[], set: Row) {
+  must(u, 'products.edit');
+  need(Array.isArray(ids) && ids.length, 'Choose products');
+  const row: Row = {};
+  for (const [field, table] of [['category_id', 'categories'], ['brand_id', 'brands'], ['supplier_id', 'suppliers']] as const) {
+    if (!set?.[field]) continue;
+    const known = db.get(`SELECT 1 FROM ${table} WHERE id=?`, set[field]);
+    need(known, 'Not found');
+    row[field] = set[field];
+  }
+  if (set?.archived !== undefined) row.archived = set.archived ? 1 : 0;
+  need(Object.keys(row).length, 'Nothing to change');
+  db.tx(() => {
+    for (const pid of ids) { product(db, pid); db.update('products', pid, row); }
+    db.audit(u.id, 'product.bulk', `${ids.length}: ${Object.keys(row).join(', ')}`);
   });
 }
 /** Finds or creates the names used in an import file. */
 export function byName(db: Db, table: 'categories' | 'brands' | 'suppliers', name?: string): string | null {
   const n = String(name ?? '').trim();
   if (!n) return null;
+  if (table !== 'suppliers') db.run(`UPDATE ${table} SET deleted=0 WHERE name=? COLLATE NOCASE`, n);
   const f = db.get(`SELECT id FROM ${table} WHERE name=? COLLATE NOCASE`, n);
   return f ? f.id : db.insert(table, { id: id(), name: n }).id;
 }
-export function importProducts(db: Db, u: User, rows: Row[], shop_id: string) {
+/** Loads a file. The goods go into stock, or, with order set, into a draft order to a supplier. */
+export function importProducts(db: Db, u: User, rows: Row[], shop_id: string, opt: { order?: { supplier_id: string }; barcodes?: boolean; skus?: boolean } = {}) {
   must(u, 'products.edit'); must(u, 'stock.import'); mustShop(u, shop_id);
   need(rows?.length, 'The file has no rows');
   return db.tx(() => {
@@ -182,12 +205,15 @@ export function importProducts(db: Db, u: User, rows: Row[], shop_id: string) {
       seen.add(code);
       let pid = code ? db.get('SELECT id FROM products WHERE barcode=?', code)?.id : null;
       if (!pid) {
-        pid = saveProduct(db, u, { name: String(r.name), sku: r.sku, barcode: code, category_id: byName(db, 'categories', r.category), brand_id: byName(db, 'brands', r.brand), supplier_id: byName(db, 'suppliers', r.supplier), unit: r.unit || 'pcs', retail, supply });
+        pid = saveProduct(db, u, { name: String(r.name), sku: String(r.sku ?? '').trim() || (opt.skus ? `A-${String(db.next('sku')).padStart(6, '0')}` : ''), barcode: code, no_barcode: opt.barcodes === false, category_id: byName(db, 'categories', r.category), brand_id: byName(db, 'brands', r.brand), supplier_id: byName(db, 'suppliers', r.supplier), unit: r.unit || 'pcs', retail, supply });
         created++;
       }
       if (qty > 0) items.push({ product_id: pid, qty, supply, retail });
     });
-    if (items.length) advanceDocument(db, u, saveDocument(db, u, { type: 'import', shop_id, items, comment: 'File import' }), 'finish');
+    if (opt.order) {
+      need(items.length, 'The file has no quantities to order');
+      saveDocument(db, u, { type: 'order', shop_id, supplier_id: opt.order.supplier_id, items });
+    } else if (items.length) advanceDocument(db, u, saveDocument(db, u, { type: 'import', shop_id, items, comment: 'File import' }), 'finish');
     return { created, existing: rows.length - created, stocked: items.length };
   });
 }

@@ -23,7 +23,13 @@ const file = resolve(root, process.env.DB_FILE || (demo ? 'data/demo.db' : 'data
 const db = new Db(file), login = loginFromEnv();
 // The demo talks to a pretend SAP, so nothing from it can reach a real one.
 const sap = demo ? new Sap(db, new SapClient({ url: 'http://practice.invalid', company: 'DEMO', user: 'demo', password: 'demo' }, practiceSap(practiceItems(db)).http), true) : new Sap(db, login && new SapClient(login));
-const app = createApp(db, { setupCode: process.env.SETUP_CODE, sap });
+// Reports from the "Report to developer" button go to a Telegram chat, when one is set up.
+const { REPORT_BOT_TOKEN: bot, REPORT_CHAT_ID: chat } = process.env;
+const report = bot && chat ? async (text: string) => {
+  const r = await fetch(`https://api.telegram.org/bot${bot}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text }), signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`Telegram answered ${r.status}`);
+} : undefined;
+const app = createApp(db, { setupCode: process.env.SETUP_CODE, sap, report });
 setInterval(() => void sap.drain().catch(console.error), 5000).unref();
 for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { try { db.raw.close(); } finally { process.exit(0); } });
 app.use('*', secureHeaders({ xFrameOptions: 'DENY', referrerPolicy: 'same-origin', strictTransportSecurity: online ? 'max-age=15552000' : false }));

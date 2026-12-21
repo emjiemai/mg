@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { ChartColumn, ChartLine, ChartPie, Download, Plus } from 'lucide-react';
+import { ChartColumn, ChartLine, ChartPie, Download, Plus, Store } from 'lucide-react';
 import { t } from './i18n.ts';
 import { dateTime, day, localDay, num, post, qs, type Any } from './lib.ts';
-import { Field, Loading, Modal, Money, Page, Select, ShopChips, Table, Tabs, Text, useAct, useApp, useLoad } from './ui.tsx';
+import { Field, Loading, Modal, Money, Page, Select, Table, Tabs, Text, useAct, useApp, useLoad } from './ui.tsx';
 import { DateRange } from './sales.tsx';
 import { NameList } from './products.tsx';
 import { Chart, shopColor, type Kind, type Series } from './charts.tsx';
@@ -18,7 +18,7 @@ function ShopPick({ value, onChange }: { value: string; onChange: (v: string) =>
 
 export function Dashboard() {
   const { boot } = useApp(), [from, to, set] = useRange(6), [shop, setShop] = useState(''), { data: d, error, reload } = useLoad(`/dashboard${qs({ from, to, shop })}`);
-  return <Page title={t('Dashboard')}><div className="filters"><ShopChips value={shop} onChange={setShop} /><DateRange from={from} to={to} set={set} /></div>
+  return <Page title={t('Dashboard')} actions={boot.shops.length > 1 && <label className="shop-pick"><Store size={18} aria-hidden /><ShopPick value={shop} onChange={setShop} /></label>}><div className="filters"><DateRange from={from} to={to} set={set} /></div>
     {!d ? <Loading error={error} retry={reload} /> : <>
       <ChartCard title={t('Net revenue')} total={d.now.net} keys={slots(from, to, d.hourly ? 'hour' : 'day', d.by_shop.map((x: Any) => x.k))} rows={d.by_shop} shops={boot.shops.filter((s: Any) => !shop || s.id === shop)} />
       <dl className="stats big">{([['Net revenue', 'net'], ['Gross profit', 'profit'], ['Receipts', 'receipts'], ['Average receipt', 'average'], ['Units sold', 'sold'], ['New customers', 'new_customers']] as const).filter(([, k]) => d.now[k] !== null).map(([l, k]) => { const a = d.now[k], b = d.before[k], p = b > 0 ? Math.round(((a - b) / b) * 100) : null; return <div key={k}><dt>{t(l)}</dt><dd>{num(a)}</dd><small className={!p ? '' : p < 0 ? 'neg' : 'pos-n'}>{p === null ? t('No earlier data') : `${p > 0 ? '+' : ''}${p}% ${t('to the previous period')}`}</small></div>; })}</dl>
@@ -60,7 +60,7 @@ export function Reports() {
     {name === 'summary' && <Tabs value={look} onChange={setLook} items={[['chart', t('Chart')], ['table', t('Table view')]]} />}
     {!data || data.title !== title ? <Loading error={error} retry={reload} /> : name === 'pnl' ? <dl className="totals pnl">{data.rows.map((r: Any, i: number) => <div key={i} className={r.bold ? 'strong' : ''}><dt>{t(r.row)}</dt><dd className={r.amount < 0 ? 'neg' : ''}>{num(r.amount)}</dd></div>)}</dl>
       : name === 'summary' && look === 'chart' ? <SummaryChart data={data} from={from} to={to} group={/^\d\d:/.test(data.rows[0]?.period) ? 'hour' : data.rows[0]?.period.length === 7 ? 'month' : 'day'} shop={shop} />
-      : <Table rows={data.rows} empty={t('No data for this period')} limit={300} foot={data.totals && Object.keys(data.totals).length ? data.totals : undefined} cols={data.columns.map((c: Any) => ({ key: c.key, label: t(c.label), right: !!c.type && c.type !== 'date', render: (r: Any) => show(c, r[c.key]) }))} />}
+      : <Table rows={data.rows} empty={t('No data for this period')} foot={data.totals && Object.keys(data.totals).length ? data.totals : undefined} cols={data.columns.map((c: Any) => ({ key: c.key, label: t(c.label), right: !!c.type && c.type !== 'date', render: (r: Any) => show(c, r[c.key]) }))} />}
   </Page>;
 }
 
@@ -70,7 +70,7 @@ export function Finance() {
   const all = boot.cashboxes.map((c: Any) => ({ id: c.id, name: `${boot.shops.find((s: Any) => s.id === c.shop_id)?.name} · ${c.name}` }));
   const make = (kind: string) => setD({ kind, amount: '', cashbox_id: tills[0]?.id, payment_type_id: types[0].id, to_cashbox_id: '', to_payment_type_id: '', category_id: '', supplier_id: '', comment: '' }), s = (x: Any) => setD({ ...d, ...x });
   const LABEL: Record<string, string> = { income: 'Income', expense: 'Expense', transfer: 'Move money', collection: 'Collect cash', supplier_pay: 'Pay a supplier' };
-  return <Page title={t('Money')} actions={can('finance.edit') && <><button className="btn" onClick={() => make('transfer')}>{t('Move money')}</button><button className="btn" onClick={() => make('collection')}>{t('Collect cash')}</button><button className="btn" onClick={() => make('income')}>{t('Income')}</button><button className="btn primary" onClick={() => make('expense')}><Plus size={16} aria-hidden />{t('Expense')}</button></>}>
+  return <Page title={t('Cash operations')} actions={can('finance.edit') && <><button className="btn" onClick={() => make('transfer')}>{t('Move money')}</button><button className="btn" onClick={() => make('collection')}>{t('Collect cash')}</button><button className="btn" onClick={() => make('income')}>{t('Income')}</button><button className="btn primary" onClick={() => make('expense')}><Plus size={16} aria-hidden />{t('Expense')}</button></>}>
     {can('finance.edit') && <Tabs value={tab} onChange={setTab} items={[['ops', t('Operations')], ['income', t('Income categories')], ['expense', t('Expense categories')]]} />}
     {tab !== 'ops' ? <NameList key={tab} list="fin_categories" rows={boot.fin_categories.filter((c: Any) => c.kind === tab)} extra={{ kind: tab }} /> : <><div className="filters"><DateRange from={from} to={to} set={set} /></div>
       {!data ? <Loading error={error} retry={reload} /> : <>{data.balances.length > 0 && <dl className="stats">{data.balances.map((b: Any, i: number) => <div key={i}><dt>{b.cashbox} · {t(b.payment)}</dt><dd className={b.amount < 0 ? 'neg' : ''}>{num(b.amount)}</dd></div>)}</dl>}

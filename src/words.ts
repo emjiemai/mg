@@ -143,7 +143,7 @@ Highest|Максимум|Eng yuqori
 Hold|Отложить|Kechiktirish
 Hold the receipt|Отложить чек|Chekni kechiktirish
 How many|Количество|Nechta
-Import|Поступление|Kirim
+Import|Импорт|Kirim
 Load|Загрузить|Yuklash
 Import file|Загрузить файл|Fayl yuklash
 Important|Важно|Muhim
@@ -187,7 +187,7 @@ New document|Новый документ|Yangi hujjat
 New employee|Новый сотрудник|Yangi xodim
 New password (empty keeps the old one)|Новый пароль (пусто — оставить старый)|Yangi parol (bo‘sh — eskisi qoladi)
 New price|Новая цена|Yangi narx
-New product|Новый товар|Yangi tovar
+New product|Новый продукт|Yangi tovar
 New products|Новых товаров|Yangi tovarlar
 New programme|Новая программа|Yangi dastur
 New promotion|Новая акция|Yangi aksiya
@@ -251,6 +251,68 @@ Print|Печать|Chop etish
 Print the receipt|Напечатать чек|Chekni chop etish
 Printed on receipts and price tags|Печатается на чеках и ценниках|Chek va narx yorliqlarida chiqadi
 Product|Товар|Tovar
+Hide statistics|Скрыть статистику|Statistikani yashirish
+Show statistics|Показать статистику|Statistikani ko‘rsatish
+Table columns|Столбцы таблицы|Jadval ustunlari
+Items|Наименований|Nomlar soni
+Units in stock|Товарных единиц|Tovar birliklari
+units|ед.|birlik
+Total at supply price|Сумма по цене поставки|Kirim narxidagi summa
+Total at sale price|Сумма по цене продажи|Sotuv narxidagi summa
+bn|млрд|mlrd
+mln|млн|mln
+UZS|UZS|UZS
+Manage catalog|Управление каталогом|Katalogni boshqarish
+Attributes|Атрибуты|Atributlar
+Characteristics|Характеристики|Xususiyatlar
+Category name|Наименование категории|Toifa nomi
+Attribute name|Наименование атрибута|Atribut nomi
+Characteristic name|Наименование характеристики|Xususiyat nomi
+New category|Новая категория|Yangi toifa
+New attribute|Новый атрибут|Yangi atribut
+New field|Новое поле|Yangi maydon
+Field|Поле|Maydon
+Text|Текст|Matn
+Number of products|Кол-во продуктов|Mahsulotlar soni
+Action|Действие|Amal
+Restore|Восстановить|Tiklash
+Pages|Страницы|Sahifalar
+Previous page|Предыдущая страница|Oldingi sahifa
+Next page|Следующая страница|Keyingi sahifa
+Rows per page|Строк на странице|Sahifadagi qatorlar
+It can be restored from the deleted list.|Его можно восстановить из списка удалённых.|Uni o‘chirilganlar ro‘yxatidan tiklash mumkin.
+Choose products|Выберите товары|Mahsulotlarni tanlang
+Nothing to change|Нечего менять|O‘zgartiradigan narsa yo‘q
+Brand name|Наименование бренда|Brend nomi
+New brand|Новый бренд|Yangi brend
+Reset filters|Сбросить фильтры|Filtrlarni tozalash
+Apply filters|Применить фильтры|Filtrlarni qo‘llash
+to|до|gacha
+Add products for mass operations|Добавьте продукты для массовых операций|Ommaviy amallar uchun mahsulot qo‘shing
+Select products|Выделить продукты|Mahsulotlarni belgilash
+Upload a file|Загрузить файл|Fayl yuklash
+XLSX or CSV with a barcode or sku column|XLSX или CSV со столбцом barcode или sku|barcode yoki sku ustuni bor XLSX yoki CSV
+The first row needs a barcode or sku column|В первой строке нужен столбец barcode или sku|Birinchi qatorda barcode yoki sku ustuni kerak
+No products from the file were found|Товары из файла не найдены|Fayldagi mahsulotlar topilmadi
+Not found in the catalog|Не найдено в каталоге|Katalogda topilmadi
+Selected|Выбрано|Tanlandi
+Tick products in the table|Отметьте товары в таблице|Jadvaldan mahsulotlarni belgilang
+What to change|Что изменить|Nimani o‘zgartirish
+Archive|Архивировать|Arxivlash
+Archived products are hidden from the till.|Архивные товары скрыты на кассе.|Arxivdagi mahsulotlar kassada ko‘rinmaydi.
+The products will be sold again.|Товары снова будут продаваться.|Mahsulotlar yana sotiladi.
+Report to developer|Сообщить разработчику|Dasturchiga xabar berish
+Sent to the developer|Отправлено разработчику|Dasturchiga yuborildi
+Saved, but it has not reached the developer|Сохранено, но до разработчика не дошло|Saqlandi, lekin dasturchiga yetib bormadi
+Send|Отправить|Yuborish
+What went wrong, or what is missing?|Что не так или чего не хватает?|Nima xato yoki nima yetishmayapti?
+Your name, company and the page you are on are sent with it.|Вместе с сообщением отправляются ваше имя, компания и открытая страница.|Xabar bilan ismingiz, kompaniyangiz va ochiq sahifa yuboriladi.
+Earlier reports|Прошлые сообщения|Oldingi xabarlar
+Delivered|Доставлено|Yetkazildi
+Not delivered|Не доставлено|Yetkazilmadi
+Write what happened|Напишите, что случилось|Nima bo‘lganini yozing
+Too many reports. Try again later.|Слишком много сообщений. Попробуйте позже.|Xabarlar juda ko‘p. Keyinroq urinib ko‘ring.
+Not allowed|Нет доступа|Ruxsat yo‘q
 Products|Товары|Tovarlar
 Products (none chosen means all)|Товары (если не выбрать, то все)|Tovarlar (tanlanmasa, hammasi)
 Promo code|Промокод|Promokod
@@ -690,6 +752,31 @@ walk-in customer|розничный покупатель|chakana mijoz
 supplier|поставщик|yetkazib beruvchi
 category|категория|toifa
 SAP|SAP|SAP
+Basics|Основные|Asosiy
+Prices|Цены|Narxlar
+Stock|Остатки|Qoldiq
+Product type|Тип продукта|Mahsulot turi
+Simple|Простой|Oddiy
+With variations|Вариативный|Variantli
+Generate|Генерировать|Yaratish
+Markup|Наценка|Ustama
+Drag photos here|Перетащите фото в эту область|Rasmlarni shu yerga tashlang
+Search a category|Название категории|Toifa nomi
+Add a category|Добавить категорию|Toifa qo‘shish
+Add field|Добавить поле|Maydon qo‘shish
+Extra field|Опциональное поле|Qo‘shimcha maydon
+For example: box number, package code, tax code. It appears on every product.|Например: номер коробки, код упаковки, ИКПУ. Появится у всех товаров.|Masalan: quti raqami, qadoq kodi, MXIK. Barcha tovarlarda chiqadi.
+Sent date|Дата отправки|Yuborilgan sana
+Received date|Дата принятия|Qabul qilingan sana
+Created|Дата создания|Yaratilgan sana
+Transfer from a file|Трансфер из файла|Fayldan ko‘chirish
+Download|Скачать|Yuklab olish
+Variations|Вариативность продукта|Mahsulot variantlari
+Row|Строка|Qator
+several products have this SKU, use the barcode|этот артикул у нескольких товаров, укажите баркод|bu artikul bir nechta tovarda bor, shtrix-kodni yozing
+the product was not found|товар не найден|tovar topilmadi
+enter a quantity|укажите количество|miqdorni kiriting
+The first row needs a qty column, and a barcode or sku column|В первой строке нужны столбец qty и столбец barcode или sku|Birinchi qatorda qty hamda barcode yoki sku ustuni bo‘lishi kerak
 Fill in every field|Заполните все поля|Barcha maydonlarni to‘ldiring
 Choose a different destination|Выберите другое место назначения|Boshqa manzilni tanlang
 This sale cannot be made offline|Такую продажу нельзя провести без связи|Bunday sotuvni aloqasiz qilib bo‘lmaydi
@@ -707,7 +794,7 @@ Role saved|Роль сохранена|Rol saqlandi
 Employee saved|Сотрудник сохранён|Xodim saqlandi
 Product created|Товар создан|Tovar yaratildi
 Offline sale: money taken differs from the price|Продажа без связи: принятая сумма не совпадает с ценой|Aloqasiz sotuv: olingan summa narxdan farq qiladi
-Transfer|Перемещение|Ko‘chirish
+Transfer|Трансфер|Ko‘chirish
 Today|Сегодня|Bugun
 Yesterday|Вчера|Kecha
 7 days|7 дней|7 kun
@@ -762,6 +849,92 @@ A product can have up to 10 photos|У товара может быть до 10 �
 Photo not found|Фото не найдено|Rasm topilmadi
 Storekeeper|Кладовщик|Omborchi
 Net profit|Чистая прибыль|Sof foyda
+No|Нет|Yo‘q
+New order from a file|Новый заказ из файла|Fayldan yangi buyurtma
+New import from a file|Новый приход из файла|Fayldan yangi kirim
+Continue|Продолжить|Davom etish
+Lines in the draft order|Строк в черновике заказа|Buyurtma qoralamasidagi qatorlar
+Drag a file here|Перетащите файл сюда|Faylni shu yerga torting
+File loaded|Файл загружен|Fayl yuklandi
+or click to choose|или нажмите для выбора|yoki tanlash uchun bosing
+XLSX or CSV file|Файл XLSX или CSV|XLSX yoki CSV fayl
+Not sure how to fill it in?|Не знаете, как заполнить?|Qanday to‘ldirishni bilmaysizmi?
+Download a template with an example.|Скачайте шаблон с примером.|Namunali shablonni yuklab oling.
+Add a supplier first|Сначала добавьте поставщика|Avval yetkazib beruvchini qo‘shing
+Create missing barcodes|Генерировать баркоды|Shtrix-kod yaratish
+Create missing SKUs|Генерировать артикулы|Artikul yaratish
+Full stocktaking|Полная инвентаризация|To‘liq inventarizatsiya
+Partial stocktaking|Частичная инвентаризация|Qisman inventarizatsiya
+Search the table|Поиск по таблице|Jadvaldan qidirish
+Start scanning products|Начните сканировать товары|Tovarlarni skanerlashni boshlang
+Scanning|Сканирование|Skanerlash
+Not saved yet|Ещё не сохранено|Hali saqlanmagan
+Results|Результаты|Natijalar
+Finish|Завершить|Yakunlash
+Manual entry|Ручной ввод|Qo‘lda kiritish
+Scanned|Сканированные|Skanerlangan
+Shortage|Недостача|Kamomad
+Surplus|Излишек|Ortiqcha
+Statistics|Статистика|Statistika
+Create a report|Генерировать отчёт|Hisobot yaratish
+Differences|Расхождения|Farqlar
+Report kind|Тип отчёта|Hisobot turi
+Without products|Без товаров|Tovarlarsiz
+With products|С товарами|Tovarlar bilan
+Report format|Формат отчёта|Hisobot formati
+Cart|Корзина|Savat
+The cart is empty|Корзина пока пуста|Savat hozircha bo‘sh
+Press “/” to search for products, or scan them|Нажмите «/» для поиска товаров или отсканируйте их|Tovar qidirish uchun «/» bosing yoki skanerlang
+Enter a discount|Введите скидку|Chegirma kiriting
+Add a note|Добавить заметку|Izoh qo‘shish
+Subtotal|Подытог|Oraliq jami
+Filters|Фильтры|Filtrlar
+Actions|Действия|Amallar
+All brands|Все бренды|Barcha brendlar
+All suppliers|Все поставщики|Barcha yetkazib beruvchilar
+Cash operations|Кассовые операции|Kassa operatsiyalari
+All sales|Все продажи|Barcha sotuvlar
+Sum of transactions|Сумма транзакций|Tranzaksiyalar summasi
+Print the report|Распечатать отчёт|Hisobotni chop etish
+Only the latest 1000 receipts are counted. Choose a shorter period.|Учтены только последние 1000 чеков. Выберите период короче.|Faqat oxirgi 1000 ta chek hisoblandi. Qisqaroq davr tanlang.
+Cash shifts|Кассовые смены|Kassa smenalari
+Order list|Список заказов|Buyurtmalar ro‘yxati
+Order returns|Возвраты заказов|Buyurtma qaytarishlari
+ID, name, shop|ID, наименование, магазин|ID, nomi, do‘kon
+All statuses|Все статусы|Barcha holatlar
+Difference sum|Сумма разницы|Farq summasi
+Created by|Создал|Yaratgan
+Manually|Вручную|Qo‘lda
+Search or scan products one by one|Искать или сканировать товары по одному|Tovarlarni bittadan qidirish yoki skanerlash
+From a file|Из файла|Fayldan
+New stocktaking|Новая инвентаризация|Yangi inventarizatsiya
+Cancel|Отмена|Bekor qilish
+Start|Начать|Boshlash
+Full|Полная|To‘liq
+Partial|Частичная|Qisman
+Only the products you scan are checked|Проверяются только отсканированные товары|Faqat skanerlangan tovarlar tekshiriladi
+Name or phone|Имя или телефон|Ism yoki telefon
+The shift is open|Касса открыта|Kassa ochildi
+Orders|Заказы|Buyurtmalar
+New sale|Новая продажа|Yangi sotuv
+The file has no quantities to order|В файле нет количества для заказа|Faylda buyurtma uchun miqdor yo‘q
+New import|Новый приход|Yangi kirim
+New order|Новый заказ|Yangi buyurtma
+New return|Новый возврат|Yangi qaytarish
+New transfer|Новый трансфер|Yangi ko‘chirish
+New write-off|Новое списание|Yangi hisobdan chiqarish
+New repricing|Новая переоценка|Yangi qayta baholash
+Inactive|Неактивные|Nofaol
+Out of stock|Нулевой остаток|Qolmagan
+Sum of returns|Сумма возвратов|Qaytarishlar summasi
+Sum of exchanges|Сумма обменов|Almashtirishlar summasi
+Units checked|Всего товаров проверено|Tekshirilgan tovarlar
+Units short|Количество недостач|Kamomad soni
+Units extra|Количество излишков|Ortiqcha soni
+Shortage at supply price|Недостача по цене поставки|Kamomad (kirim narxida)
+Shortage at retail price|Недостача по цене продажи|Kamomad (sotuv narxida)
+Surplus at supply price|Излишки по цене поставки|Ortiqcha (kirim narxida)
+Surplus at retail price|Излишки по цене продажи|Ortiqcha (sotuv narxida)
 `;
 /** Server messages that contain a name or number. {1} and {2} are filled in from the English text; {1t} is translated too. */
 const PATTERNS: [RegExp, string, string][] = [

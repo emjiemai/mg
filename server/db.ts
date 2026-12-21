@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS roles(id TEXT PRIMARY KEY, name TEXT NOT NULL, permis
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, login TEXT NOT NULL UNIQUE COLLATE NOCASE, pass TEXT NOT NULL, role_id TEXT NOT NULL REFERENCES roles(id), shop_ids TEXT NOT NULL DEFAULT '[]', active INTEGER DEFAULT 1, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS categories(id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT REFERENCES categories(id));
+CREATE TABLE IF NOT EXISTS attributes(id TEXT PRIMARY KEY, name TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS characteristics(id TEXT PRIMARY KEY, name TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS problems(id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, page TEXT NOT NULL, text TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brands(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS suppliers(id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT DEFAULT '', note TEXT DEFAULT '', markup REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS products(id TEXT PRIMARY KEY, parent_id TEXT REFERENCES products(id), type TEXT NOT NULL DEFAULT 'product', name TEXT NOT NULL, sku TEXT DEFAULT '', barcode TEXT, category_id TEXT REFERENCES categories(id), brand_id TEXT REFERENCES brands(id), supplier_id TEXT REFERENCES suppliers(id), unit TEXT NOT NULL DEFAULT 'pcs', divisible INTEGER DEFAULT 0, description TEXT DEFAULT '', attributes TEXT NOT NULL DEFAULT '{}', is_variative INTEGER DEFAULT 0, archived INTEGER DEFAULT 0, min_stock REAL DEFAULT 0, created_at TEXT NOT NULL);
@@ -64,7 +67,7 @@ CREATE INDEX IF NOT EXISTS sap_queue_s ON sap_queue(status, id);
 `;
 /** Columns added after the first release. An existing file gets them when the server starts. */
 const COLUMNS: [table: string, column: string, type: string][] = [
-  ['products', 'sap_code', 'TEXT'], ['products', 'vat', 'REAL'], ['shops', 'sap_code', 'TEXT'], ['shops', 'sap_customer', 'TEXT'], ['cashboxes', 'sap_account', 'TEXT'], ['payment_types', 'sap_account', 'TEXT'],
+  ['products', 'sap_code', 'TEXT'], ['products', 'vat', 'REAL'], ['products', 'traits', "TEXT NOT NULL DEFAULT '{}'"], ['categories', 'deleted', 'INTEGER NOT NULL DEFAULT 0'], ['brands', 'deleted', 'INTEGER NOT NULL DEFAULT 0'], ['shops', 'sap_code', 'TEXT'], ['shops', 'sap_customer', 'TEXT'], ['cashboxes', 'sap_account', 'TEXT'], ['payment_types', 'sap_account', 'TEXT'],
   ['suppliers', 'sap_code', 'TEXT'], ['customers', 'sap_code', 'TEXT'], ['fin_categories', 'sap_account', 'TEXT'],
   ['order_items', 'vat_rate', 'REAL'], ['order_items', 'vat', 'INTEGER NOT NULL DEFAULT 0'], ['orders', 'cashback_back', 'INTEGER NOT NULL DEFAULT 0'],
 ];
@@ -78,6 +81,8 @@ export class Db {
     this.raw.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000;');
     this.raw.exec(SCHEMA);
     for (const [t, c, type] of COLUMNS) if (!this.all(`PRAGMA table_info(${t})`).some((x) => x.name === c)) this.raw.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
+    // Variations made before attributes had their own list.
+    this.raw.exec("INSERT INTO attributes(id,name) SELECT lower(hex(randomblob(16))), k FROM (SELECT DISTINCT j.key k FROM products p, json_each(p.attributes) j WHERE json_valid(p.attributes)) WHERE k NOT IN (SELECT name FROM attributes)");
     this.raw.exec("CREATE UNIQUE INDEX IF NOT EXISTS products_sap ON products(sap_code) WHERE sap_code IS NOT NULL AND sap_code <> ''");
   }
   all(sql: string, ...p: any[]): Row[] { return this.raw.prepare(sql).all(...p) as Row[]; }

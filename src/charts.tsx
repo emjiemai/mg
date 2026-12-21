@@ -4,7 +4,7 @@ import { num, type Any } from './lib.ts';
 import { Empty } from './ui.tsx';
 
 // Checked for colour blindness and contrast on white. A shop keeps its colour whatever is filtered.
-const HUES = ['#1a6dff', '#d9480f', '#0f8a5f', '#8b3fd1', '#b7791f', '#c2256e'];
+const HUES = ['#fc6902', '#1e2a3d', '#0f8a5f', '#8b3fd1', '#b7791f', '#c2256e'];
 export const shopColor = (boot: Any, id: string) => HUES[boot.all_shops.findIndex((s: Any) => s.id === id)] ?? '#7b8596';
 export const Dot = ({ color }: { color: string }) => <i className="dot" style={{ background: color }} aria-hidden />;
 
