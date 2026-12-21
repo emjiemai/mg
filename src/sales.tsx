@@ -4,8 +4,9 @@ import { t } from './i18n.ts';
 import { dateTime, get, load, localDay, num, post, qs, store, type Any } from './lib.ts';
 import { Badge, Empty, Field, Loading, Modal, Money, Page, Qty, SearchBox, ShopChips, STATUS, Table, Tabs, Text, useAct, useApp, useLoad } from './ui.tsx';
 import { newCart, type Cart } from './pos.tsx';
+import { SapBadge } from './sap.tsx';
 import { Dot, shopColor } from './charts.tsx';
-import { printReceipt } from './print.tsx';
+import { printReceipt, vatOf } from './print.tsx';
 
 export function Sales() {
   const { can } = useApp(), seeSales = can('sales.history') || can('sales.return'), [tab, setTab] = useState(seeSales ? 'list' : 'shifts');
@@ -48,12 +49,12 @@ export function ReceiptView({ id, onClose }: { id: string; onClose: () => void }
   });
   return <Modal wide title={`${t('Receipt')} #${o.number}`} onClose={onClose} footer={ret ? <><button className="btn" onClick={() => setRet(null)}>{t('Go back')}</button><button className="btn primary" disabled={!picked.length || busy} onClick={start}>{t('Continue at the till')}</button></>
     : <><button className="btn" onClick={() => printReceipt(o, boot)}><Printer size={16} aria-hidden />{t('Print')}</button>{can('sales.return') && can('sales.sell') && sold.some((i: Any) => left(i) > 0) && <button className="btn" onClick={() => setRet({})}>{t('Return or exchange')}</button>}</>}>
-    <p><Badge s={o.type} /> {dateTime(o.at)} · {o.shop} · {o.cashier}{o.customer && <> · {o.customer}</>}{!!o.offline && <> · {t('made offline')}</>}</p>
+    <p><Badge s={o.type} /> {dateTime(o.at)} · {o.shop} · {o.cashier}{o.customer && <> · {o.customer}</>}{!!o.offline && <> · {t('made offline')}</>}{o.sap && <> · <SapBadge s={o.sap.status} n={o.sap.sap_num} /></>}</p>
     {ret && <p>{t('Choose what is coming back. You can add new goods at the till to make it an exchange.')}</p>}
     <div className="table-wrap"><table><thead><tr><th>{t('Product')}</th><th className="r">{t('Quantity')}</th><th className="r">{t('Price')}</th><th className="r">{t('Discount')}</th><th className="r">{t('Total')}</th>{ret && <th className="r">{t('Return')}</th>}</tr></thead>
       <tbody>{(ret ? sold : o.items).map((i: Any) => <tr key={i.id}><td>{i.kind === 'return' && <Badge s="RETURN" />} {i.name}{i.returned_qty > 0 && <small> {t('returned')}: {num(i.returned_qty)}</small>}</td><td className="r">{num(i.qty)}</td><td className="r">{num(i.price)}</td><td className="r">{num(i.discount)}</td><td className="r">{i.kind === 'return' ? '−' : ''}{num(i.total)}</td>
         {ret && <td className="r">{left(i) > 0 ? <div className="row end"><Qty aria-label={`${t('Return')}: ${i.name}`} value={ret[i.id] ?? ''} divisible={!!i.divisible} onChange={(v) => setRet({ ...ret, [i.id]: v === '' ? '' : Math.min(v, left(i)) })} /><button className="btn" onClick={() => setRet({ ...ret, [i.id]: left(i) })}>{t('All')}</button></div> : '—'}</td>}</tr>)}</tbody></table></div>
-    {!ret && <dl className="totals">{o.discount > 0 && <div><dt>{t('Discount')}</dt><dd>{num(o.discount)}</dd></div>}<div className="strong"><dt>{t('Total')}</dt><dd>{num(o.total)}</dd></div>{o.payments.map((p: Any, i: number) => <div key={i}><dt>{t(p.name)}</dt><dd>{num(p.amount)}</dd></div>)}{o.cashback_used > 0 && <div><dt>{t('Cashback')}</dt><dd>{num(o.cashback_used)}</dd></div>}{o.gift > 0 && <div><dt>{t('Gift card')}</dt><dd>{num(o.gift)}</dd></div>}{o.debt && <div><dt>{t('On credit')}</dt><dd>{num(o.debt.amount)}</dd></div>}</dl>}
+    {!ret && <dl className="totals">{o.discount > 0 && <div><dt>{t('Discount')}</dt><dd>{num(o.discount)}</dd></div>}<div className="strong"><dt>{t('Total')}</dt><dd>{num(o.total)}</dd></div>{vatOf(o) !== 0 && <div><dt>{t('Including VAT')}</dt><dd>{num(vatOf(o))}</dd></div>}{o.payments.map((p: Any, i: number) => <div key={i}><dt>{t(p.name)}</dt><dd>{num(p.amount)}</dd></div>)}{o.cashback_used > 0 && <div><dt>{t('Cashback')}</dt><dd>{num(o.cashback_used)}</dd></div>}{o.gift > 0 && <div><dt>{t('Gift card')}</dt><dd>{num(o.gift)}</dd></div>}{o.debt && <div><dt>{t('On credit')}</dt><dd>{num(o.debt.amount)}</dd></div>}</dl>}
     {o.comment && <p>{o.comment}</p>}
   </Modal>;
 }

@@ -605,6 +605,91 @@ Download a backup|Скачать копию|Nusxani yuklab olish
 Setup code|Код настройки|Sozlash kodi
 The SETUP_CODE value from the server settings|Значение SETUP_CODE из настроек сервера|Server sozlamalaridagi SETUP_CODE qiymati
 Wrong setup code|Неверный код настройки|Sozlash kodi noto‘g‘ri
+SAP switched on|Отправка в SAP включена|SAP yoqildi
+SAP switched off|Отправка в SAP выключена|SAP o‘chirildi
+SAP code changed|Изменён код SAP|SAP kodi o‘zgartirildi
+Products loaded from SAP|Товары загружены из SAP|Tovarlar SAPdan yuklandi
+Marked as entered in SAP|Отмечено как внесённое в SAP|SAPga kiritilgan deb belgilandi
+VAT, %|НДС, %|QQS, %
+Included in prices. Leave empty if you do not pay VAT.|Входит в цену. Оставьте пустым, если вы не платите НДС.|Narx ichida. QQS to‘lamasangiz, bo‘sh qoldiring.
+Empty: as in the company settings|Пусто: как в настройках компании|Bo‘sh: kompaniya sozlamalaridagidek
+Including VAT|В том числе НДС|Shu jumladan QQS
+Enter a VAT rate from 0 to 99|Введите ставку НДС от 0 до 99|0 dan 99 gacha QQS stavkasini kiriting
+Waiting|Ожидает|Kutmoqda
+In SAP|В SAP|SAPda
+Entered by hand|Внесено вручную|Qo‘lda kiritilgan
+Return to supplier|Возврат поставщику|Yetkazib beruvchiga qaytarish
+Shift difference|Разница по смене|Smena farqi
+Where cashback spent by customers is booked|Куда относится кешбэк, потраченный клиентами|Mijozlar sarflagan keshbek yoziladigan hisob
+Money received for cards that are not spent yet|Деньги за карты, которые ещё не потрачены|Hali sarflanmagan kartalar uchun olingan pul
+Exchanges|Обмены|Almashtirishlar
+A clearing account. It always returns to zero.|Промежуточный счёт. Он всегда возвращается к нулю.|Oraliq hisob. U doim nolga qaytadi.
+Where cash goes when it is taken from the till|Куда идут деньги при инкассации|Kassadan olingan naqd pul o‘tadigan hisob
+Missing or extra cash when a shift is closed|Недостача или излишек при закрытии смены|Smena yopilganda kamomad yoki ortiqcha pul
+Stock differences|Разницы по складу|Ombor farqlari
+Write-offs, stocktaking and imports without a supplier|Списания, инвентаризация и поступления без поставщика|Hisobdan chiqarish, inventarizatsiya va yetkazib beruvchisiz kirim
+Switch off|Выключить|O‘chirish
+Switch on|Включить|Yoqish
+This is a pretend SAP for practice. Nothing goes to a real company.|Это учебный SAP. В настоящую компанию ничего не отправляется.|Bu mashq uchun SAP. Haqiqiy kompaniyaga hech narsa yuborilmaydi.
+SAP is not connected yet. Add SAP_URL, SAP_COMPANY, SAP_USER and SAP_PASSWORD to the server settings and restart it.|SAP ещё не подключён. Добавьте SAP_URL, SAP_COMPANY, SAP_USER и SAP_PASSWORD в настройки сервера и перезапустите его.|SAP hali ulanmagan. Server sozlamalariga SAP_URL, SAP_COMPANY, SAP_USER va SAP_PASSWORD qo‘shing va uni qayta ishga tushiring.
+Sending is switched off. Fill in the codes first, then switch it on. Only records made after that go to SAP.|Отправка выключена. Сначала заполните коды, затем включите её. В SAP попадут только записи, сделанные после этого.|Yuborish o‘chirilgan. Avval kodlarni to‘ldiring, keyin yoqing. SAPga faqat shundan keyingi yozuvlar boradi.
+Switch off sending? Sales made while it is off will never go to SAP.|Выключить отправку? Продажи, сделанные без неё, в SAP не попадут.|Yuborish o‘chirilsinmi? O‘chiq paytdagi sotuvlar SAPga hech qachon bormaydi.
+Queue|Очередь|Navbat
+SAP codes|Коды SAP|SAP kodlari
+Accounts and VAT|Счета и НДС|Hisoblar va QQS
+Products and stock|Товары и остатки|Tovarlar va qoldiq
+Send now|Отправить сейчас|Hozir yuborish
+Last sent|Последняя отправка|Oxirgi yuborish
+Everything is fine|Всё в порядке|Hammasi joyida
+I entered it in SAP by hand|Я внёс это в SAP вручную|Men buni SAPga qo‘lda kiritdim
+Send again|Отправить снова|Qayta yuborish
+Sent to SAP|Отправлено в SAP|SAPga yuborildi
+Item code|Код товара|Tovar kodi
+Warehouse code|Код склада|Ombor kodi
+Walk-in customer code|Код розничного покупателя|Chakana mijoz kodi
+Cash account|Счёт кассы|Kassa hisobi
+Account|Счёт|Hisob raqami
+Supplier code|Код поставщика|Yetkazib beruvchi kodi
+Income and expenses|Доходы и расходы|Daromad va xarajatlar
+Copy these codes from SAP. A record whose code is missing waits here and does not stop the others.|Возьмите эти коды из SAP. Запись без кода ждёт здесь и не задерживает остальные.|Bu kodlarni SAPdan oling. Kodi yo‘q yozuv shu yerda kutadi va boshqalarini to‘xtatmaydi.
+missing|нет кода|kod yo‘q
+Sales without a debt go to this customer|На этого клиента идут продажи без долга|Qarzsiz sotuvlar shu mijozga yoziladi
+Price list number|Номер прайс-листа|Narxlar ro‘yxati raqami
+It must contain prices with VAT|В нём должны быть цены с НДС|Unda QQS bilan narxlar bo‘lishi kerak
+VAT group|Группа НДС|QQS guruhi
+VAT is not set. Enter the rate in Settings, Company.|НДС не задан. Укажите ставку в «Настройки», «Компания».|QQS belgilanmagan. Stavkani Sozlamalar, Kompaniya bo‘limida kiriting.
+Connection|Подключение|Ulanish
+Signs in to SAP and checks that it has every field MG uses.|Входит в SAP и проверяет, что там есть все поля, которые использует MG.|SAPga kiradi va MG ishlatadigan barcha maydonlar borligini tekshiradi.
+Check the connection|Проверить подключение|Ulanishni tekshirish
+SAP does not have these fields|В SAP нет этих полей|SAPda bu maydonlar yo‘q
+The connection works|Подключение работает|Ulanish ishlayapti
+Products from SAP|Товары из SAP|SAPdagi tovarlar
+Loads names and prices from SAP. Products are matched by item code, then by barcode. Names and prices in MG are replaced in all shops.|Загружает названия и цены из SAP. Товары сопоставляются по коду, затем по штрихкоду. Названия и цены в MG заменяются во всех магазинах.|SAPdan nom va narxlarni yuklaydi. Tovarlar kod, keyin shtrix-kod bo‘yicha topiladi. MGdagi nom va narxlar barcha do‘konlarda almashtiriladi.
+Load products|Загрузить товары|Tovarlarni yuklash
+Matched by barcode|Найдено по штрихкоду|Shtrix-kod bo‘yicha topildi
+Prices changed|Изменено цен|O‘zgargan narxlar
+Left out: no price or switched off|Пропущено: нет цены или отключены|O‘tkazib yuborildi: narxi yo‘q yoki o‘chirilgan
+Compare stock|Сравнить остатки|Qoldiqni solishtirish
+Shows products whose quantity in MG and in SAP is different. Nothing is changed.|Показывает товары, у которых количество в MG и SAP различается. Ничего не меняется.|MG va SAPdagi miqdori farq qiladigan tovarlarni ko‘rsatadi. Hech narsa o‘zgarmaydi.
+Compare|Сравнить|Solishtirish
+Records not in SAP yet|Записей ещё нет в SAP|Hali SAPga bormagan yozuvlar
+They can explain a part of the differences.|Они могут объяснить часть разницы.|Ular farqning bir qismini tushuntirishi mumkin.
+not found|не найден|topilmadi
+No differences|Расхождений нет|Farq yo‘q
+Replace names and prices in all shops with those from SAP?|Заменить названия и цены во всех магазинах данными из SAP?|Barcha do‘konlarda nom va narxlar SAPdagilar bilan almashtirilsinmi?
+SAP is not connected on the server|SAP не подключён на сервере|Serverda SAP ulanmagan
+Another product already has this SAP code|Этот код SAP уже у другого товара|Bu SAP kodi boshqa tovarda bor
+The sale itself is not in SAP yet|Сама продажа ещё не в SAP|Sotuvning o‘zi hali SAPda yo‘q
+SAP sent an unexpected address|SAP прислал неожиданный адрес|SAP kutilmagan manzil yubordi
+product|товар|tovar
+shop|магазин|do‘kon
+account|счёт|hisob
+payment type|тип оплаты|to‘lov turi
+VAT rate|ставка НДС|QQS stavkasi
+walk-in customer|розничный покупатель|chakana mijoz
+supplier|поставщик|yetkazib beruvchi
+category|категория|toifa
+SAP|SAP|SAP
 Fill in every field|Заполните все поля|Barcha maydonlarni to‘ldiring
 Choose a different destination|Выберите другое место назначения|Boshqa manzilni tanlang
 This sale cannot be made offline|Такую продажу нельзя провести без связи|Bunday sotuvni aloqasiz qilib bo‘lmaydi
@@ -680,6 +765,10 @@ Net profit|Чистая прибыль|Sof foyda
 `;
 /** Server messages that contain a name or number. {1} and {2} are filled in from the English text; {1t} is translated too. */
 const PATTERNS: [RegExp, string, string][] = [
+  [/^No SAP code for (.+?): (.+)$/, 'Нет кода SAP: {1t} «{2t}»', 'SAP kodi yo‘q: {1t} “{2t}”'],
+  [/^SAP counted (.+) instead of (.+)$/, 'SAP насчитал {1} вместо {2}. Проверьте НДС и цены.', 'SAP {2} o‘rniga {1} hisobladi. QQS va narxlarni tekshiring.'],
+  [/^SAP: (.+)$/, 'Ответ SAP: {1t}', 'SAP javobi: {1t}'],
+  [/^SAP sign-in failed: (.+)$/, 'Не удалось войти в SAP: {1}', 'SAPga kirib bo‘lmadi: {1}'],
   [/^Row (\d+): (.+)$/, 'Строка {1}: {2t}', '{1}-qator: {2t}'],
   [/^barcode (.+) appears twice$/, 'штрихкод {1} встречается дважды', '{1} shtrix-kodi ikki marta uchraydi'],
   [/^Not enough stock: (.+) \(available (.+)\)$/, 'Не хватает на складе: {1} (доступно {2})', 'Omborda yetarli emas: {1} (mavjud {2})'],

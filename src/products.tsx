@@ -94,6 +94,7 @@ function ProductForm({ initial, products, onClose, onSaved, onChanged }: { initi
         <Field label={t('Unit')}><Select value={d.unit} onChange={(unit) => set({ unit, divisible: ['kg', 'g', 'm', 'l'].includes(unit) ? 1 : 0 })} options={UNITS.map((id) => ({ id, name: t(id) }))} /></Field>
         {cost && d.type !== 'bundle' && <Field label={t('Supply price')}><Qty value={d.supply} onChange={(supply) => set({ supply })} /></Field>}
         <Field label={t('Price')}><Money value={d.retail} onChange={(retail) => set({ retail })} /></Field>
+        <Field label={t('VAT, %')} hint={t('Empty: as in the company settings')}><Text inputMode="decimal" value={d.vat ?? ''} placeholder={boot.vat} onChange={(vat) => set({ vat })} /></Field>
         {d.type === 'product' && <Field label={t('Warn when stock is at or below')}><Qty value={d.min_stock ?? ''} onChange={(min_stock) => set({ min_stock })} /></Field>}
         <div className="checks"><Check label={t('Can be sold in parts (1.5 kg)')} value={d.divisible} onChange={(v) => set({ divisible: v ? 1 : 0 })} />
           {!isNew && boot.all_shops.length > 1 && <Check label={t('Change the price only in the current shop')} value={here} onChange={setHere} />}{!isNew && <Check label={t('Archived: hidden from the till')} value={d.archived} onChange={(v) => set({ archived: v ? 1 : 0 })} />}

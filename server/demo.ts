@@ -76,6 +76,16 @@ for (const [i, days] of [[1, -6], [1, 4], [2, 2]] as const) {
 const rent = db.get("SELECT id FROM fin_categories WHERE name='Rent'")!.id;
 c.moneyOperation(db, u, { kind: 'expense', cashbox_id: boxes[0].id, payment_type_id: pays[1].id, category_id: rent, amount: 6000000, comment: 'Demo rent' });
 db.raw.exec('COMMIT');
+// Ready for the pretend SAP: codes for everything except one product, so the SAP page has something to show.
+db.setSetting('vat', '12');
+db.all('SELECT id FROM products WHERE is_variative=0 ORDER BY name').forEach((p, i) => { if (i !== 3) db.update('products', p.id, { sap_code: `D${String(i + 1).padStart(4, '0')}` }); });
+db.all('SELECT id FROM shops ORDER BY rowid').forEach((s, i) => db.update('shops', s.id, { sap_code: `0${i + 1}` }));
+db.all('SELECT id FROM cashboxes ORDER BY rowid').forEach((b, i) => db.update('cashboxes', b.id, { sap_account: `5010${i + 1}` }));
+db.all('SELECT id FROM payment_types ORDER BY sort').forEach((p, i) => db.update('payment_types', p.id, { sap_account: `511${i}0` }));
+db.all('SELECT id FROM suppliers ORDER BY rowid').forEach((p, i) => db.update('suppliers', p.id, { sap_code: `V00${i + 1}` }));
+db.all('SELECT id FROM fin_categories ORDER BY rowid').forEach((p, i) => db.update('fin_categories', p.id, { sap_account: `94${i}00` }));
+db.setSetting('sap_config', JSON.stringify({ walkin: 'RETAIL', pricelist: 1, vat: { 12: 'S12' }, accounts: { cashback: '94900', gift: '63100', clearing: '57100', collection: '50000', shift: '94800', stock: '94700' } }));
+db.setSetting('sap_on', '1');
 const pass = hashPassword('demo-demo'), shopIds = db.all('SELECT id FROM shops ORDER BY rowid').map((s) => s.id), roleId = (name: string) => db.get('SELECT id FROM roles WHERE name=?', name)!.id;
 // Aziza works only in the first shop, Bekzod only in the second, Dilnoza in both.
 [[shopIds[0]], [shopIds[1]], []].forEach((shops, i) => db.update('users', `seller-${i}`, { pass, active: 1, shop_ids: JSON.stringify(shops) }));

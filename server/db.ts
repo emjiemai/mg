@@ -59,7 +59,15 @@ CREATE TABLE IF NOT EXISTS cash_ops(id TEXT PRIMARY KEY, kind TEXT NOT NULL, cas
 CREATE INDEX IF NOT EXISTS cash_ops_shift ON cash_ops(shift_id);
 CREATE INDEX IF NOT EXISTS cash_ops_at ON cash_ops(at);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, detail TEXT DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sap_queue(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref_id TEXT NOT NULL, label TEXT NOT NULL, shop_id TEXT, user_id TEXT, status TEXT NOT NULL DEFAULT 'waiting', steps TEXT NOT NULL DEFAULT '{}', tries INTEGER NOT NULL DEFAULT 0, next_at TEXT, error TEXT, sap_num TEXT, created_at TEXT NOT NULL, sent_at TEXT, UNIQUE(kind, ref_id));
+CREATE INDEX IF NOT EXISTS sap_queue_s ON sap_queue(status, id);
 `;
+/** Columns added after the first release. An existing file gets them when the server starts. */
+const COLUMNS: [table: string, column: string, type: string][] = [
+  ['products', 'sap_code', 'TEXT'], ['products', 'vat', 'REAL'], ['shops', 'sap_code', 'TEXT'], ['shops', 'sap_customer', 'TEXT'], ['cashboxes', 'sap_account', 'TEXT'], ['payment_types', 'sap_account', 'TEXT'],
+  ['suppliers', 'sap_code', 'TEXT'], ['customers', 'sap_code', 'TEXT'], ['fin_categories', 'sap_account', 'TEXT'],
+  ['order_items', 'vat_rate', 'REAL'], ['order_items', 'vat', 'INTEGER NOT NULL DEFAULT 0'], ['orders', 'cashback_back', 'INTEGER NOT NULL DEFAULT 0'],
+];
 
 export class Db {
   raw: DatabaseSync;
@@ -69,6 +77,8 @@ export class Db {
     this.raw = new DatabaseSync(file);
     this.raw.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000;');
     this.raw.exec(SCHEMA);
+    for (const [t, c, type] of COLUMNS) if (!this.all(`PRAGMA table_info(${t})`).some((x) => x.name === c)) this.raw.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
+    this.raw.exec("CREATE UNIQUE INDEX IF NOT EXISTS products_sap ON products(sap_code) WHERE sap_code IS NOT NULL AND sap_code <> ''");
   }
   all(sql: string, ...p: any[]): Row[] { return this.raw.prepare(sql).all(...p) as Row[]; }
   get(sql: string, ...p: any[]): Row | undefined { return this.raw.prepare(sql).get(...p) as Row | undefined; }
@@ -95,6 +105,10 @@ export class Db {
   }
   setting(key: string, fallback = ''): string { return this.get('SELECT value FROM settings WHERE key=?', key)?.value ?? fallback; }
   setSetting(key: string, value: string) { this.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value); }
+  /** Marks a record to be sent to SAP. Called inside the transaction that makes the record. */
+  toSap(kind: 'sale' | 'repay' | 'cash' | 'shift' | 'stock', ref: string, label: string, shop: string, user: string) {
+    if (this.setting('sap_on') === '1') this.insert('sap_queue', { kind, ref_id: ref, label, shop_id: shop, user_id: user, created_at: now() });
+  }
   audit(user: string | null, action: string, detail = '') { this.insert('audit', { user_id: user, action, detail, at: now() }); }
 }
 

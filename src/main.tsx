@@ -2,7 +2,7 @@ import '@fontsource-variable/manrope';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BarChart3, Boxes, ClipboardList, House, LayoutGrid, LogOut, Megaphone, Receipt, Settings2, ShoppingCart, UserRound, Users, Wallet } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, Boxes, ClipboardList, House, LayoutGrid, LogOut, Megaphone, Receipt, Settings2, ShoppingCart, UserRound, Users, Wallet } from 'lucide-react';
 import { lang, LANGS, setLang, t } from './i18n.ts';
 import { ApiError, flush, get, load, post, queued, store, type Any, type Queued } from './lib.ts';
 import { Ctx, Field, Loading, Modal, Select, Text, type App } from './ui.tsx';
@@ -15,6 +15,7 @@ import { Marketing } from './marketing.tsx';
 import { Dashboard, Finance, Reports } from './reports.tsx';
 import { Account } from './account.tsx';
 import { Settings } from './settings.tsx';
+import { SapPage } from './sap.tsx';
 
 const NAV: { path: string; label: string; icon: any; any: string[]; view: () => React.ReactNode }[] = [
   { path: 'home', label: 'Dashboard', icon: House, any: ['reports.view'], view: () => <Dashboard /> },
@@ -26,6 +27,7 @@ const NAV: { path: string; label: string; icon: any; any: string[]; view: () => 
   { path: 'marketing', label: 'Marketing', icon: Megaphone, any: ['marketing.manage'], view: () => <Marketing /> },
   { path: 'money', label: 'Money', icon: Wallet, any: ['finance.view'], view: () => <Finance /> },
   { path: 'reports', label: 'Reports', icon: BarChart3, any: ['reports.view'], view: () => <Reports /> },
+  { path: 'sap', label: 'SAP', icon: ArrowLeftRight, any: ['settings.manage'], view: () => <SapPage /> },
   { path: 'settings', label: 'Settings', icon: Settings2, any: ['settings.manage'], view: () => <Settings /> },
 ];
 

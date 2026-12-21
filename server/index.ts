@@ -6,6 +6,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Db } from './db.ts';
 import { createApp } from './app.ts';
+import { loginFromEnv, Sap, SapClient } from './sap.ts';
+import { practiceItems, practiceSap } from './sap-practice.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dev = process.argv.includes('--dev'), demo = process.argv.includes('--demo');
@@ -18,7 +20,11 @@ if (online && (!process.env.DB_FILE || !process.env.SETUP_CODE)) {
   process.exit(1);
 }
 const file = resolve(root, process.env.DB_FILE || (demo ? 'data/demo.db' : 'data/shop.db'));
-const db = new Db(file), app = createApp(db, { setupCode: process.env.SETUP_CODE });
+const db = new Db(file), login = loginFromEnv();
+// The demo talks to a pretend SAP, so nothing from it can reach a real one.
+const sap = demo ? new Sap(db, new SapClient({ url: 'http://practice.invalid', company: 'DEMO', user: 'demo', password: 'demo' }, practiceSap(practiceItems(db)).http), true) : new Sap(db, login && new SapClient(login));
+const app = createApp(db, { setupCode: process.env.SETUP_CODE, sap });
+setInterval(() => void sap.drain().catch(console.error), 5000).unref();
 for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { try { db.raw.close(); } finally { process.exit(0); } });
 app.use('*', secureHeaders({ xFrameOptions: 'DENY', referrerPolicy: 'same-origin', strictTransportSecurity: online ? 'max-age=15552000' : false }));
 const ready = () => console.log(`MG: http://${hostname === '0.0.0.0' ? 'localhost' : hostname}:${port}  (data: ${file})`);

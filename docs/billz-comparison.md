@@ -26,6 +26,7 @@ Sources: the public pages of billz.io (features, prices) and docs.billz.io (data
 | Money | Income, expenses, supplier payments, cash collection, moves between tills |
 | Reports | Dashboard and 22 reports, including ABC, RFM, stock on a date, profit and loss; all export to Excel |
 | My account | Every employee can change their own password and sign out other devices |
+| SAP | Sends sales, stock and money to SAP Business One and loads products and prices ([details](sap.md)); not yet tried with a real SAP |
 | Settings | Shops, tills, employees, roles with separate rights, payment types, activity log |
 
 ## My decisions — check that they suit you

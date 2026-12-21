@@ -10,7 +10,7 @@ export class ApiError extends Error {
 async function call(method: string, path: string, body?: unknown): Promise<any> {
   let r: Response;
   try {
-    r = await fetch(`/api${path}`, { method, headers: method === 'GET' ? {} : { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), signal: AbortSignal.timeout(20_000) });
+    r = await fetch(`/api${path}`, { method, headers: method === 'GET' ? {} : { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), signal: AbortSignal.timeout(path.startsWith('/sap/') ? 180_000 : 20_000) });
   } catch { throw new ApiError('No connection to the server', 0); }
   const data = await r.json().catch(() => null);
   // The session ended: the app shows the sign-in page. The open receipt and unsent sales stay on the device.

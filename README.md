@@ -48,6 +48,20 @@ Then open `http://<this computer's address>:4173` on the other devices. Over pla
 
 Every later push to the main branch updates the site. It is unavailable for a few seconds each time. Keep one server only: the data is a file on its disk.
 
+## SAP Business One
+
+MG can send every sale, return, repayment, stock document and money operation to SAP, and load products and prices from it. How each record is booked: [docs/sap.md](docs/sap.md).
+
+It is off until the server has these settings (on Render: Environment) and an owner switches it on in the SAP section:
+
+| Setting | Example |
+|---|---|
+| `SAP_URL` | `https://sap.example.com:50000` (Service Layer) |
+| `SAP_COMPANY` | the company database; **use a test company first** |
+| `SAP_USER`, `SAP_PASSWORD` | a separate SAP user for MG, not a person's |
+
+`npm run demo` uses a pretend SAP, so everything can be tried safely.
+
 ## Your data
 
 On Render the data is on the disk at `/var/data/shop.db`. Render keeps a daily snapshot for 7 days. An owner can also download a full copy in Settings → Company; do this weekly and keep it elsewhere.
@@ -60,6 +74,7 @@ On your own computer everything is in `data/shop.db`, and **there is no automati
 
 - `server/core.ts` — the rules for sales, returns, stock and money
 - `server/reports.ts` — every report
+- `server/sap.ts` — the SAP queue and documents; `server/sap-practice.ts` is the pretend SAP
 - `server/app.ts` — the API and permission checks
 - `shared/pricing.ts` — discounts, used by both the server and the offline till
 - `src/` — the screens; `src/words.ts` holds the translations

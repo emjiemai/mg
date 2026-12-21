@@ -8,6 +8,7 @@ import { AppError, checkPassword, hashPassword, hashToken, id, newToken, now, ty
 import * as core from './core.ts';
 import { can, must, mustShop, type User } from './core.ts';
 import { dashboard, dayEnd, dayStart, localDay, REPORTS, runReport, type Range } from './reports.ts';
+import { ACCOUNTS, sapConfig, Sap } from './sap.ts';
 import { ALL_PERMISSIONS } from '../shared/permissions.ts';
 
 type Env = { Variables: { user: User; token: string } };
@@ -15,7 +16,7 @@ const COOKIE = 'mg_session', DAYS = 14;
 const json = (v: string) => JSON.parse(v);
 const marks = (a: unknown[]) => a.map(() => '?').join(',');
 
-export function createApp(db: Db, { setupCode }: { setupCode?: string } = {}) {
+export function createApp(db: Db, { setupCode, sap = new Sap(db, null) }: { setupCode?: string; sap?: Sap } = {}) {
   const app = new Hono<Env>();
   const body = async (c: Context): Promise<any> => { try { return (await c.req.json()) ?? {}; } catch { throw new AppError('Bad request'); } };
 
@@ -123,7 +124,7 @@ export function createApp(db: Db, { setupCode }: { setupCode?: string } = {}) {
   app.get('/api/boot', (c) => {
     const u = me(c), shops = myShops(u), s = marks(shops);
     return c.json({
-      user: u, company: db.setting('company'), receipt_footer: db.setting('receipt_footer'),
+      user: u, company: db.setting('company'), receipt_footer: db.setting('receipt_footer'), vat: db.setting('vat'), sap: sap.on,
       shops: db.all(`SELECT * FROM shops WHERE id IN(${s}) ORDER BY rowid`, ...shops),
       all_shops: db.all('SELECT id,name FROM shops ORDER BY rowid'),
       cashboxes: db.all(`SELECT b.*, h.id shift_id, h.opened_at FROM cashboxes b LEFT JOIN shifts h ON h.cashbox_id=b.id AND h.closed_at IS NULL WHERE b.shop_id IN(${s}) ORDER BY b.rowid`, ...shops),
@@ -245,9 +246,10 @@ export function createApp(db: Db, { setupCode }: { setupCode?: string } = {}) {
     if (o.cashier_id !== u.id && !can(u, 'sales.history')) must(u, 'sales.return');
     return c.json({
       ...o,
-      items: db.all('SELECT i.id, i.kind, i.product_id, i.qty, i.price, i.discount, i.total, i.returned_qty, p.name, p.unit, p.divisible, u.name seller FROM order_items i JOIN products p ON p.id=i.product_id LEFT JOIN users u ON u.id=i.seller_id WHERE order_id=? ORDER BY i.rowid', o.id),
+      items: db.all('SELECT i.id, i.kind, i.product_id, i.qty, i.price, i.discount, i.total, i.returned_qty, i.vat, p.name, p.unit, p.divisible, u.name seller FROM order_items i JOIN products p ON p.id=i.product_id LEFT JOIN users u ON u.id=i.seller_id WHERE order_id=? ORDER BY i.rowid', o.id),
       payments: db.all('SELECT p.name, x.amount FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=?', o.id),
       gift: db.get('SELECT COALESCE(SUM(amount),0) a FROM gift_uses WHERE order_id=?', o.id)!.a, debt: db.get('SELECT * FROM debts WHERE order_id=?', o.id) ?? null,
+      sap: db.get("SELECT status, sap_num FROM sap_queue WHERE kind='sale' AND ref_id=?", o.id) ?? null,
     });
   });
   app.get('/api/held', (c) => { must(me(c), 'sales.sell'); const s = pickShops(c); return c.json(db.all(`SELECT h.*, u.name user, cu.name customer FROM held h JOIN users u ON u.id=h.user_id LEFT JOIN customers cu ON cu.id=h.customer_id WHERE h.shop_id IN(${marks(s)}) ORDER BY h.at DESC`, ...s).map((h) => ({ ...h, cart: json(h.cart) }))); });
@@ -347,13 +349,13 @@ export function createApp(db: Db, { setupCode }: { setupCode?: string } = {}) {
   app.get('/api/settings', (c) => {
     must(me(c), 'settings.manage');
     return c.json({
-      company: db.setting('company'), receipt_footer: db.setting('receipt_footer'),
+      company: db.setting('company'), receipt_footer: db.setting('receipt_footer'), vat: db.setting('vat'),
       users: db.all('SELECT id,name,login,role_id,shop_ids,active FROM users ORDER BY rowid').map((u) => ({ ...u, shop_ids: json(u.shop_ids) })),
       roles: db.all('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, permissions: json(r.permissions) })),
       audit: db.all('SELECT a.*, u.name user FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 200'),
     });
   });
-  app.post('/api/settings', async (c) => { must(me(c), 'settings.manage'); const d = await body(c); if (!d.company?.trim()) throw new AppError('Enter a company name'); db.setSetting('company', d.company.trim()); db.setSetting('receipt_footer', String(d.receipt_footer ?? '')); return c.json({ ok: true }); });
+  app.post('/api/settings', async (c) => { must(me(c), 'settings.manage'); const d = await body(c); if (!d.company?.trim()) throw new AppError('Enter a company name'); if (d.vat !== undefined) db.setSetting('vat', String(core.vatRate(d.vat) ?? '')); db.setSetting('company', d.company.trim()); db.setSetting('receipt_footer', String(d.receipt_footer ?? '')); return c.json({ ok: true }); });
   app.post('/api/shops', async (c) => {
     must(me(c), 'settings.manage'); const d = await body(c);
     if (!d.id) return c.json({ id: core.createShop(db, d) });
@@ -389,6 +391,61 @@ export function createApp(db: Db, { setupCode }: { setupCode?: string } = {}) {
     });
     return c.json({ ok: true });
   });
+
+  /* ── SAP ── */
+  const CODES: Record<string, string[]> = { products: ['sap_code'], shops: ['sap_code', 'sap_customer'], cashboxes: ['sap_account'], payment_types: ['sap_account'], suppliers: ['sap_code'], fin_categories: ['sap_account'] };
+  const manage = (c: Context<Env>) => { must(me(c), 'settings.manage'); return me(c); };
+  app.get('/api/sap', (c) => {
+    manage(c);
+    const n = (s: string) => db.get('SELECT COUNT(*) n FROM sap_queue WHERE status=?', s)!.n;
+    return c.json({
+      on: sap.on, connected: !!sap.client, practice: sap.practice, last: db.setting('sap_last'), config: sapConfig(db), vat: [...new Set([db.setting('vat'), ...db.all('SELECT DISTINCT vat FROM products WHERE vat IS NOT NULL').map((x) => String(x.vat))].filter((x) => x !== ''))],
+      counts: { waiting: n('waiting'), failed: n('failed'), done: n('done'), skipped: n('skipped') },
+      queue: db.all("SELECT q.id, q.kind, q.label, q.status, q.error, q.sap_num, q.created_at, q.sent_at, q.next_at, s.name shop, u.name user FROM sap_queue q LEFT JOIN shops s ON s.id=q.shop_id LEFT JOIN users u ON u.id=q.user_id ORDER BY q.status='failed' DESC, q.status='waiting' DESC, q.id DESC LIMIT 500"),
+    });
+  });
+  app.get('/api/sap/codes', (c) => {
+    manage(c);
+    return c.json({
+      products: db.all("SELECT id, name, sku, barcode, sap_code FROM products WHERE archived=0 AND is_variative=0 ORDER BY COALESCE(sap_code,'')<>'', name"), shops: db.all('SELECT id, name, sap_code, sap_customer FROM shops ORDER BY rowid'),
+      cashboxes: db.all('SELECT b.id, b.name, b.sap_account, s.name shop FROM cashboxes b JOIN shops s ON s.id=b.shop_id ORDER BY b.rowid'), payment_types: db.all('SELECT id, name, sap_account FROM payment_types ORDER BY sort'),
+      suppliers: db.all('SELECT id, name, sap_code FROM suppliers ORDER BY name'), fin_categories: db.all('SELECT id, name, kind, sap_account FROM fin_categories ORDER BY kind, name'),
+    });
+  });
+  app.post('/api/sap/codes', async (c) => {
+    const u = manage(c), d = await body(c), fields = Object.hasOwn(CODES, d.table) ? CODES[d.table] : null;
+    if (!fields || !db.get(`SELECT 1 FROM ${d.table} WHERE id=?`, d.id ?? '')) throw new AppError('Not found', 404);
+    const row = Object.fromEntries(fields.filter((f) => d[f] !== undefined).map((f) => [f, String(d[f] ?? '').trim().slice(0, 50) || null]));
+    if (d.table === 'products' && row.sap_code && db.get('SELECT 1 FROM products WHERE sap_code=? AND id<>?', row.sap_code, d.id)) throw new AppError('Another product already has this SAP code', 409);
+    db.update(d.table, d.id, row); db.audit(u.id, 'sap.codes', d.table);
+    return c.json({ ok: true });
+  });
+  app.post('/api/sap/config', async (c) => {
+    const u = manage(c), d = await body(c), text = (v: unknown) => String(v ?? '').trim().slice(0, 50);
+    if (d.on === true) sap.need();
+    db.tx(() => {
+      if (d.config) db.setSetting('sap_config', JSON.stringify({ walkin: text(d.config.walkin), pricelist: core.int(d.config.pricelist ?? 1, 'Price list', 1), vat: Object.fromEntries(Object.entries(d.config.vat ?? {}).map(([k, v]) => [k, text(v)])), accounts: Object.fromEntries(ACCOUNTS.map((k) => [k, text(d.config.accounts?.[k])])) }));
+      if (typeof d.on === 'boolean' && d.on !== sap.on) { db.setSetting('sap_on', d.on ? '1' : '0'); db.audit(u.id, d.on ? 'sap.on' : 'sap.off'); }
+    });
+    return c.json({ ok: true });
+  });
+  app.post('/api/sap/send', async (c) => {
+    manage(c); sap.need(); const d = await body(c);
+    db.run(`UPDATE sap_queue SET status='waiting', next_at=NULL WHERE status IN('failed','waiting')${d.id ? ' AND id=?' : ''}`, ...(d.id ? [d.id] : []));
+    // A long queue goes on in the background; the page shows how far it is.
+    await Promise.race([sap.drain(), new Promise((r) => setTimeout(r, 8000))]);
+    return c.json({ ok: true });
+  });
+  app.post('/api/sap/skip', async (c) => {
+    const u = manage(c), d = await body(c), x = db.get("SELECT * FROM sap_queue WHERE id=? AND status='failed'", d.id ?? '');
+    if (!x) throw new AppError('Not found', 404);
+    db.update('sap_queue', x.id, { status: 'skipped', next_at: null }); db.audit(u.id, 'sap.skip', x.label);
+    return c.json({ ok: true });
+  });
+  app.post('/api/sap/check', async (c) => { manage(c); return c.json(await sap.check()); });
+  app.post('/api/sap/pull', async (c) => c.json(await sap.pull(manage(c))));
+  app.post('/api/sap/compare', async (c) => { manage(c); return c.json(await sap.compare()); });
+
   app.all('/api/*', () => { throw new AppError('Not found', 404); });
   return app;
 }

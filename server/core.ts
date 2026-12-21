@@ -21,6 +21,16 @@ const qtyOf = (v: unknown, name = 'Quantity', zero = false) => {
   return n;
 };
 
+/** A VAT rate in percent. Empty means "as in the company settings". */
+export const vatRate = (v: unknown): number | null => {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 99) throw new AppError('Enter a VAT rate from 0 to 99');
+  return n;
+};
+/** Prices include VAT, so this is the part of the sum that is VAT. */
+const vatIn = (sum: number, rate: number | null) => (rate ? Math.round((sum * rate) / (100 + rate)) : 0);
+
 /* ───────── First run ───────── */
 
 export function setup(db: Db, d: { company: string; shop: string; name: string; login: string; password: string }) {
@@ -115,7 +125,7 @@ export function saveProduct(db: Db, u: User, d: Row): string {
     const row = {
       name: d.name.trim(), sku: String(d.sku ?? '').trim(), barcode, category_id: d.category_id || null, brand_id: d.brand_id || null, supplier_id: d.supplier_id || null,
       unit: d.unit || 'pcs', divisible: d.divisible ? 1 : 0, description: d.description ?? '', attributes: JSON.stringify(d.attributes ?? {}),
-      min_stock: Number(d.min_stock) || 0, archived: d.archived ? 1 : 0,
+      vat: d.vat === undefined ? old?.vat ?? null : vatRate(d.vat), min_stock: Number(d.min_stock) || 0, archived: d.archived ? 1 : 0,
     };
     if (old) db.update('products', pid, row);
     else db.insert('products', { ...row, id: pid, type, parent_id: d.parent_id || null, is_variative: variative, created_at: now() });
@@ -292,6 +302,7 @@ export function advanceDocument(db: Db, u: User, docId: string, action: 'send' |
           }
         }
         set('finished');
+        if (doc.type !== 'repricing') db.toSap('stock', docId, `${doc.type} #${doc.number}`, doc.shop_id, u.id);
       }
     }
     db.audit(u.id, `${doc.type}.${action}`, `#${doc.number}`);
@@ -322,11 +333,15 @@ export function endShift(db: Db, u: User, d: Row) {
     const expected = shiftCash(db, s), counted = int(d.counted, 'Counted cash');
     db.update('shifts', s.id, { closed_at: now(), closed_by: u.id, expected, counted });
     db.audit(u.id, 'shift.close', `expected ${expected}, counted ${counted}`);
+    if (counted !== expected) db.toSap('shift', s.id, String(counted - expected), db.get('SELECT shop_id FROM cashboxes WHERE id=?', d.cashbox_id)!.shop_id, u.id);
     return { id: s.id, expected, counted, difference: counted - expected };
   });
 }
 function cashOp(db: Db, u: User, o: Row) {
-  return db.insert('cash_ops', { id: id(), shift_id: openShift(db, o.cashbox_id)?.id ?? null, user_id: u.id, at: now(), comment: '', ...o }).id;
+  const x = db.insert('cash_ops', { id: id(), shift_id: openShift(db, o.cashbox_id)?.id ?? null, user_id: u.id, at: now(), comment: '', ...o });
+  // Money of a sale goes to SAP with the sale. A move between tills is one record there, made from its first half.
+  if (!['sale', 'return', 'transfer_in'].includes(x.kind)) db.toSap(x.kind === 'debt_repay' ? 'repay' : 'cash', x.id, `${x.kind} ${x.amount}`, db.get('SELECT shop_id FROM cashboxes WHERE id=?', x.cashbox_id)!.shop_id, u.id);
+  return x.id;
 }
 export function moneyOperation(db: Db, u: User, d: Row) {
   must(u, 'finance.edit'); cashbox(db, u, d.cashbox_id);
@@ -553,14 +568,14 @@ export function createSale(db: Db, u: User, d: SaleIn) {
     const number = db.next('order');
     db.insert('orders', {
       id: order, client_ref: d.client_ref, number, type, shop_id: shop, cashbox_id: box.id, shift_id: shift.id, cashier_id: u.id, customer_id: buyer, parent_id: ret?.order.id ?? null,
-      subtotal: quote.subtotal, discount: quote.discount, total: quote.total - (ret?.sum ?? 0), refunded: ret?.money ?? 0, cashback_used: cashback, cashback_earned: earned,
+      subtotal: quote.subtotal, discount: quote.discount, total: quote.total - (ret?.sum ?? 0), refunded: ret?.money ?? 0, cashback_back: ret?.cashbackBack ?? 0, cashback_used: cashback, cashback_earned: earned,
       promo_code: d.promo_code || null, comment: d.comment ?? '', offline: offline ? 1 : 0, at,
     });
     if (d.held_id) db.run('DELETE FROM held WHERE id=? AND shop_id=?', d.held_id, shop);
 
     if (ret) {
       for (const l of ret.lines) {
-        db.insert('order_items', { id: id(), order_id: order, kind: 'return', ref_item_id: l.item.id, product_id: l.item.product_id, seller_id: l.item.seller_id, qty: l.qty, price: l.item.price, supply_sum: l.supply, discount: l.discount, total: l.sum });
+        db.insert('order_items', { id: id(), order_id: order, kind: 'return', ref_item_id: l.item.id, product_id: l.item.product_id, seller_id: l.item.seller_id, qty: l.qty, price: l.item.price, supply_sum: l.supply, discount: l.discount, total: l.sum, vat_rate: l.item.vat_rate, vat: vatIn(l.sum, l.item.vat_rate) });
         db.run('UPDATE order_items SET returned_qty=? WHERE id=?', q3(l.item.returned_qty + l.qty), l.item.id);
         for (const x of parts(db, product(db, l.item.product_id))) move(db, { product: x.id, shop, qty: q3(x.qty * l.qty), kind: 'return', ref: order, user: u.id });
       }
@@ -568,14 +583,15 @@ export function createSale(db: Db, u: User, d: SaleIn) {
       if (ret.debtCancel) db.run('UPDATE debts SET cancelled=cancelled+? WHERE id=?', ret.debtCancel, ret.debt!.id);
       if (ret.order.customer_id) db.run('UPDATE customers SET cashback=cashback+? WHERE id=?', ret.cashbackBack - ret.cashbackLost, ret.order.customer_id);
     }
+    const common = vatRate(db.setting('vat'));
     lines.forEach((l, i) => {
-      const { p, qty, price } = products[i], ql = quote.lines[i];
+      const { p, qty, price } = products[i], ql = quote.lines[i], rate = p.vat ?? common;
       let cost = p.type === 'service' ? priceRow(db, p.id, shop).supply * qty : 0;
       for (const x of parts(db, p)) {
         cost += priceRow(db, x.id, shop).supply * x.qty * qty;
         move(db, { product: x.id, shop, qty: -q3(x.qty * qty), kind: 'sale', ref: order, user: u.id, at, allowNegative: !!offline });
       }
-      db.insert('order_items', { id: id(), order_id: order, kind: 'sale', product_id: p.id, seller_id: l.seller_id || u.id, qty, price, supply_sum: Math.round(cost), discount: ql.base - ql.total, total: ql.total, promo_id: ql.promo_id, promo_sum: ql.promo });
+      db.insert('order_items', { id: id(), order_id: order, kind: 'sale', product_id: p.id, seller_id: l.seller_id || u.id, qty, price, supply_sum: Math.round(cost), discount: ql.base - ql.total, total: ql.total, vat_rate: rate, vat: vatIn(ql.total, rate), promo_id: ql.promo_id, promo_sum: ql.promo });
     });
     for (const p of pays) cashOp(db, u, { kind: p.amount > 0 ? 'sale' : 'return', cashbox_id: box.id, payment_type_id: p.payment_type_id, amount: p.amount, ref_id: order, at });
     if (customer && (cashback || earned)) db.run('UPDATE customers SET cashback=cashback+? WHERE id=?', earned - cashback, customer.id);
@@ -588,6 +604,7 @@ export function createSale(db: Db, u: User, d: SaleIn) {
       db.insert('gift_uses', { id: id(), card_id: g.id, order_id: order, amount: gift });
     }
     if (debt) db.insert('debts', { id: id(), customer_id: customer!.id, order_id: order, shop_id: shop, amount: debt, due_date: d.debt!.due_date || null, at });
+    db.toSap('sale', order, `${type} #${number}`, shop, u.id);
     return { id: order, number, duplicate: false };
   });
 }
