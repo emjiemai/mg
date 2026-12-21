@@ -1,0 +1,163 @@
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Image as ImageIcon, ScanLine, Search, X } from 'lucide-react';
+import { t } from './i18n.ts';
+import { ApiError, get, num, type Any } from './lib.ts';
+
+export type App = { boot: Any; reload: () => Promise<void>; shop: string; setShop: (s: string) => void; can: (p: string) => boolean; toast: (m: string, bad?: boolean) => void; online: boolean; go: (path: string) => void };
+export const Ctx = createContext<App>(null as any);
+export const useApp = () => useContext(Ctx);
+
+/** Loads data for a screen and reloads it on demand. */
+export function useLoad<T = any>(path: string | null, deps: unknown[] = []) {
+  const [state, set] = useState<{ data: T | null; error: string | null }>({ data: null, error: null });
+  const last = useRef(0);
+  const reload = useCallback(async () => {
+    const n = ++last.current;
+    if (!path) return set({ data: null, error: null });
+    try { const data = await get(path); if (n === last.current) set({ data, error: null }); }
+    catch (e) { if (n === last.current) set((s) => ({ ...s, error: (e as Error).message })); }
+  }, [path, ...deps]);
+  useEffect(() => { void reload(); }, [reload]);
+  return { ...state, reload };
+}
+/** Runs an action once at a time and shows its error. */
+export function useAct() {
+  const { toast } = useApp(), [busy, setBusy] = useState(false), lock = useRef(false);
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+    if (lock.current) return false;
+    lock.current = true; setBusy(true);
+    try { await fn(); if (ok) toast(t(ok)); return true; }
+    catch (e) { toast(t((e as ApiError).message), true); return false; }
+    finally { lock.current = false; setBusy(false); }
+  };
+  return { act, busy };
+}
+
+export function Loading({ error, retry }: { error?: string | null; retry?: () => void }) {
+  return error ? <div className="empty" role="alert"><p>{t(error)}</p>{retry && <button className="btn" onClick={retry}>{t('Try again')}</button>}</div> : <div className="empty" role="status">{t('Loading…')}</div>;
+}
+export const Empty = ({ children }: { children: ReactNode }) => <div className="empty">{children}</div>;
+export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+  return <div className="page"><header className="page-head"><h1>{title}</h1><div className="actions">{actions}</div></header>{children}</div>;
+}
+
+export function Modal({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null), close = useRef(onClose), hid = useId();
+  close.current = onClose;
+  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
+  return (
+    <dialog ref={ref} className={wide ? 'modal wide' : 'modal'} aria-labelledby={hid} onCancel={(e) => { e.preventDefault(); close.current(); }}>
+      <header><h2 id={hid}>{title}</h2><button className="icon" aria-label={t('Close')} onClick={onClose}><X size={20} /></button></header>
+      <div className="modal-body">{children}</div>
+      {footer && <footer>{footer}</footer>}
+    </dialog>
+  );
+}
+export function Confirm({ text, yes, onYes, onClose }: { text: string; yes: string; onYes: () => void; onClose: () => void }) {
+  return <Modal title={t('Please confirm')} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('Go back')}</button><button className="btn danger" onClick={() => { onClose(); onYes(); }}>{yes}</button></>}><p>{text}</p></Modal>;
+}
+
+export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+}
+export function Text({ value, onChange, ...p }: { value: any; onChange: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  return <input {...p} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
+}
+/** Whole sums, shown with spaces between thousands. */
+export function Money({ value, onChange, ...p }: { value: number | '' | null; onChange: (v: number | '') => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  return <input inputMode="numeric" autoComplete="off" {...p} className={`num ${p.className ?? ''}`} value={value === '' || value == null ? '' : num(Math.round(value))} onChange={(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 13); onChange(d ? Number(d) : ''); }} />;
+}
+export function Qty({ value, onChange, divisible = true, ...p }: { value: number | ''; onChange: (v: number | '') => void; divisible?: boolean } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => { setText((x) => (x !== '' && Number(x.replace(',', '.')) === value ? x : String(value))); }, [value]);
+  return <input inputMode="decimal" autoComplete="off" {...p} className={`num qty ${p.className ?? ''}`} value={text} onFocus={(e) => e.target.select()} onChange={(e) => {
+    const s = e.target.value.replace(divisible ? /[^\d.,]/g : /\D/g, ''); setText(s);
+    const n = Number(s.replace(',', '.')); if (s === '') onChange(''); else if (Number.isFinite(n)) onChange(n);
+  }} />;
+}
+export function Select({ value, onChange, options, empty, ...p }: { value: any; onChange: (v: string) => void; options: { id: string; name: string }[]; empty?: string } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'>) {
+  return <select {...p} value={value ?? ''} onChange={(e) => onChange(e.target.value)}>{empty !== undefined && <option value="">{empty}</option>}{options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>;
+}
+export const Check = ({ label, value, onChange, disabled }: { label: string; value: any; onChange: (v: boolean) => void; disabled?: boolean }) =>
+  <label className="check"><input type="checkbox" checked={!!value} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><span>{label}</span></label>;
+export function Tabs({ value, onChange, items }: { value: string; onChange: (v: string) => void; items: [string, string][] }) {
+  return <div className="tabs" role="tablist">{items.map(([k, l]) => <button key={k} role="tab" aria-selected={k === value} onClick={() => onChange(k)}>{l}</button>)}</div>;
+}
+export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return <div className="search"><Search size={18} aria-hidden /><input type="search" value={value} aria-label={placeholder} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} /></div>;
+}
+
+/** Filter buttons in a row; the text can carry a count. */
+export function Chips({ value, onChange, items, label }: { value: string; onChange: (v: string) => void; items: [string, string][]; label: string }) {
+  return <div className="chips" role="group" aria-label={label}>{items.map(([k, l]) => <button key={k} aria-pressed={k === value} onClick={() => onChange(k)}>{l}</button>)}</div>;
+}
+/** One shop, or all shops together. */
+export function ShopChips({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { boot } = useApp();
+  return boot.shops.length > 1 ? <Chips label={t('Shop')} value={value} onChange={onChange} items={[['', t('All shops')], ...boot.shops.map((s: Any) => [s.id, s.name])] as any} /> : null;
+}
+export const Photo = ({ id }: { id?: string | null }) => <span className="photo">{id ? <img src={`/api/photos/${id}/thumb`} alt="" loading="lazy" /> : <ImageIcon size={18} aria-hidden />}</span>;
+
+/** wide: the column is left out on a phone. */
+export type Col = { key: string; label: string; right?: boolean; wide?: boolean; render?: (r: Any) => ReactNode; main?: boolean };
+export function Table({ cols, rows, onRow, empty, limit = 200, foot }: { cols: Col[]; rows: Any[]; onRow?: (r: Any) => void; empty: string; limit?: number; foot?: Any }) {
+  const [n, setN] = useState(limit);
+  useEffect(() => setN(limit), [rows, limit]);
+  if (!rows.length) return <Empty>{empty}</Empty>;
+  const cls = (c: Col) => `${c.right ? 'r' : ''} ${c.wide ? 'wide-col' : ''}`;
+  const cell = (c: Col, r: Any) => (c.render ? c.render(r) : r[c.key] ?? '—');
+  return (
+    <div className="table-wrap" tabIndex={0} role="region" aria-label={t('Table')}><table>
+      <thead><tr>{cols.map((c) => <th key={c.key} className={cls(c)}>{c.label}</th>)}</tr></thead>
+      <tbody>{rows.slice(0, n).map((r, i) => <tr key={r.id ?? i} className={onRow ? 'click' : ''} onClick={onRow && (() => onRow(r))}>{cols.map((c, j) => <td key={c.key} className={cls(c)}>{onRow && j === 0 ? <button className="link" onClick={(e) => { e.stopPropagation(); onRow(r); }}>{cell(c, r)}</button> : cell(c, r)}</td>)}</tr>)}</tbody>
+      {foot && <tfoot><tr>{cols.map((c, i) => <td key={c.key} className={cls(c)}>{i === 0 ? t('Total') : foot[c.key] === undefined ? '' : c.render ? c.render(foot) : num(foot[c.key])}</td>)}</tr></tfoot>}
+    </table>{rows.length > n && <button className="btn more" onClick={() => setN(n + limit)}>{t('Show more')} ({num(rows.length - n)})</button>}</div>
+  );
+}
+
+export const words = (s: string) => s.toLowerCase().split(/\s+/).filter(Boolean);
+export const matches = (p: Any, w: string[]) => { const h = `${p.name} ${p.sku} ${p.barcode}`.toLowerCase(); return w.every((x) => h.includes(x)); };
+
+/** Search or scan a product. Enter adds an exact barcode straight away. */
+export function ProductSearch({ products, onPick, autoFocus, filter }: { products: Any[]; onPick: (p: Any) => void; autoFocus?: boolean; filter?: (p: Any) => boolean }) {
+  const [s, setS] = useState(''), { toast } = useApp(), [scan, setScan] = useState(false);
+  const pool = useMemo(() => products.filter((p) => !p.is_variative && !p.archived && (!filter || filter(p))), [products, filter]);
+  const hits = useMemo(() => (s.trim() ? pool.filter((p) => matches(p, words(s))).slice(0, 8) : []), [s, pool]);
+  const byCode = (code: string) => { const p = pool.find((x) => x.barcode === code.trim()); if (p) { onPick(p); setS(''); } return !!p; };
+  return (
+    <div className="picker">
+      <div className="search"><Search size={18} aria-hidden /><input autoFocus={autoFocus} type="search" value={s} placeholder={t('Name, SKU or barcode')} aria-label={t('Name, SKU or barcode')} onChange={(e) => setS(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!byCode(s)) { if (hits.length === 1) { onPick(hits[0]); setS(''); } else if (s.trim() && !hits.length) toast(t('Nothing found'), true); } } }} />
+        <ScanButton onClick={() => setScan(true)} /></div>
+      {hits.length > 0 && <ul className="hits">{hits.map((p) => <li key={p.id}><button onClick={() => { onPick(p); setS(''); }}><span>{p.name}<small>{p.barcode}</small></span><b>{num(p.qty)} {t(p.unit)}</b></button></li>)}</ul>}
+      {scan && <Scanner onClose={() => setScan(false)} onCode={(c) => { setScan(false); if (!byCode(c)) toast(`${t('Nothing found')}: ${c}`, true); }} />}
+    </div>
+  );
+}
+const canScan = () => 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia;
+export const ScanButton = ({ onClick }: { onClick: () => void }) => (canScan() ? <button className="icon" type="button" aria-label={t('Scan with the camera')} onClick={onClick}><ScanLine size={20} /></button> : null);
+export function Scanner({ onCode, onClose }: { onCode: (c: string) => void; onClose: () => void }) {
+  const v = useRef<HTMLVideoElement>(null), [err, setErr] = useState(''), cb = useRef(onCode); cb.current = onCode;
+  useEffect(() => {
+    let stop = false, stream: MediaStream | undefined;
+    void (async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        if (stop) return stream.getTracks().forEach((x) => x.stop());
+        v.current!.srcObject = stream; await v.current!.play();
+        const d = new (window as any).BarcodeDetector();
+        while (!stop) { const r = await d.detect(v.current!).catch(() => []); if (r[0] && !stop) return cb.current(r[0].rawValue); await new Promise((x) => setTimeout(x, 150)); }
+      } catch { if (!stop) setErr('The camera is not available'); }
+    })();
+    return () => { stop = true; stream?.getTracks().forEach((x) => x.stop()); };
+  }, []);
+  return <Modal title={t('Point the camera at the barcode')} onClose={onClose}>{err ? <p role="alert">{t(err)}</p> : <video ref={v} className="scanner" playsInline muted />}</Modal>;
+}
+export function useCatalog() {
+  const { shop } = useApp();
+  const r = useLoad(`/catalog${qsShop(shop)}`);
+  return { products: (r.data?.products ?? []) as Any[], promos: r.data?.promos ?? [], error: r.error, ready: !!r.data && r.data.shop === shop, reload: r.reload };
+}
+const qsShop = (s: string) => `?shop=${encodeURIComponent(s)}`;
+export const STATUS: Record<string, string> = { draft: 'Draft', sent: 'Sent', finished: 'Finished', cancelled: 'Cancelled', SALE: 'Sale', RETURN: 'Return', EXCHANGE: 'Exchange', new: 'Not sold yet', active: 'Active', used: 'Used' };
+export const Badge = ({ s }: { s: string }) => <span className={`badge ${s}`}>{t(STATUS[s] ?? s)}</span>;

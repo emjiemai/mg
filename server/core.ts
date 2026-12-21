@@ -1,0 +1,621 @@
+// Business rules. Every function that changes more than one row runs in a transaction.
+import { AppError, Db, hashPassword, id, now, q3, type Row } from './db.ts';
+import { priceCart, tierPercent, type LineIn, type Manual, type Promo } from '../shared/pricing.ts';
+import { ALL_PERMISSIONS } from '../shared/permissions.ts';
+
+export type User = { id: string; name: string; login: string; permissions: string[]; shop_ids: string[]; is_owner: boolean };
+const need = (v: unknown, msg: string) => { if (!v) throw new AppError(msg); };
+export const can = (u: User, p: string) => u.is_owner || u.permissions.includes(p);
+export function must(u: User, p: string) { if (!can(u, p)) throw new AppError('You do not have permission for this', 403); }
+export function mustShop(u: User, shop: string) {
+  if (!u.is_owner && u.shop_ids.length && !u.shop_ids.includes(shop)) throw new AppError('You have no access to this shop', 403);
+}
+export const int = (v: unknown, name: string, min = 0) => {
+  const n = Number(v);
+  if (!Number.isSafeInteger(n) || n < min) throw new AppError(`${name}: enter a whole number of at least ${min}`);
+  return n;
+};
+const qtyOf = (v: unknown, name = 'Quantity', zero = false) => {
+  const n = q3(Number(v));
+  if (!Number.isFinite(n) || n < 0 || (!zero && n === 0)) throw new AppError(`${name} must be greater than zero`);
+  return n;
+};
+
+/* ───────── First run ───────── */
+
+export function setup(db: Db, d: { company: string; shop: string; name: string; login: string; password: string }) {
+  return db.tx(() => {
+    if (db.get('SELECT 1 FROM users')) throw new AppError('Already set up', 409);
+    need(d.company?.trim() && d.shop?.trim() && d.name?.trim() && d.login?.trim(), 'Fill in every field');
+    need((d.password ?? '').length >= 8, 'The password needs at least 8 characters');
+    const role = (name: string, permissions: string[], is_owner = 0) => { const r = id(); db.insert('roles', { id: r, name, permissions: JSON.stringify(permissions), is_owner }); return r; };
+    const owner = role('Owner', ALL_PERMISSIONS, 1);
+    role('Manager', ALL_PERMISSIONS.filter((p) => p !== 'settings.manage'));
+    role('Cashier', ['sales.sell', 'sales.return', 'sales.history', 'shift.manage', 'products.view', 'customers.view', 'customers.edit']);
+    role('Storekeeper', ['products.view', 'stock.view', 'stock.import', 'stock.transfer', 'stock.writeoff', 'stock.count']);
+    const user = id();
+    db.insert('users', { id: user, name: d.name.trim(), login: d.login.trim(), pass: hashPassword(d.password), role_id: owner, created_at: now() });
+    createShop(db, { name: d.shop });
+    ['Cash', 'Uzcard', 'Humo', 'Click', 'Payme'].forEach((name, i) => db.insert('payment_types', { id: id(), name, is_cash: i === 0 ? 1 : 0, sort: i }));
+    for (const [name, kind] of [['Other income', 'income'], ['Rent', 'expense'], ['Salaries', 'expense'], ['Utilities', 'expense'], ['Advertising', 'expense'], ['Other expense', 'expense']]) db.insert('fin_categories', { id: id(), name, kind });
+    db.insert('loyalty', { id: id(), name: 'Standard cashback', kind: 'cashback', tiers: JSON.stringify([{ from: 0, percent: 1 }]), is_default: 1 });
+    db.setSetting('company', d.company.trim());
+    db.setSetting('receipt_footer', '');
+    return user;
+  });
+}
+export function createShop(db: Db, d: Row) {
+  need(d.name?.trim(), 'Enter a shop name');
+  const s = id();
+  db.tx(() => {
+    db.insert('shops', { id: s, name: d.name.trim(), address: d.address ?? '', phone: d.phone ?? '', area: Number(d.area) || 0 });
+    db.insert('cashboxes', { id: id(), shop_id: s, name: 'Till 1' });
+    // A new shop starts with the prices the other shops already use.
+    db.run('INSERT INTO prices(product_id,shop_id,supply,retail) SELECT product_id,?,MAX(supply),MAX(retail) FROM prices GROUP BY product_id', s);
+  });
+  return s;
+}
+
+/* ───────── Stock ───────── */
+
+export const stockQty = (db: Db, p: string, s: string): number => db.get('SELECT qty FROM stock WHERE product_id=? AND shop_id=?', p, s)?.qty ?? 0;
+export const heldQty = (db: Db, p: string, s: string): number =>
+  db.get('SELECT COALESCE(SUM(qty),0) q FROM held_items WHERE product_id=? AND shop_id=?', p, s)!.q;
+const priceRow = (db: Db, p: string, s: string) => db.get('SELECT supply,retail FROM prices WHERE product_id=? AND shop_id=?', p, s) ?? { supply: 0, retail: 0 };
+const product = (db: Db, p: string) => { const r = db.get('SELECT * FROM products WHERE id=?', p); if (!r) throw new AppError('Product not found', 404); return r; };
+
+function move(db: Db, m: { product: string; shop: string; qty: number; kind: string; ref: string; user: string; supply?: number; allowNegative?: boolean; at?: string }) {
+  const p = product(db, m.product);
+  if (p.type !== 'product') return;
+  const cur = stockQty(db, m.product, m.shop);
+  if (m.qty < 0 && !m.allowNegative) {
+    const free = q3(cur - heldQty(db, m.product, m.shop));
+    if (free + m.qty < -1e-9) throw new AppError(`Not enough stock: ${p.name} (available ${free})`, 409);
+  }
+  const pr = priceRow(db, m.product, m.shop);
+  db.run('INSERT INTO stock(product_id,shop_id,qty) VALUES(?,?,?) ON CONFLICT(product_id,shop_id) DO UPDATE SET qty=excluded.qty', m.product, m.shop, q3(cur + m.qty));
+  db.insert('movements', { product_id: m.product, shop_id: m.shop, qty: q3(m.qty), kind: m.kind, ref_id: m.ref, supply: m.supply ?? pr.supply, retail: pr.retail, user_id: m.user, at: m.at ?? now() });
+}
+
+/** The stocked products behind one catalog item: itself, or the parts of a bundle. */
+function parts(db: Db, p: Row): { id: string; qty: number }[] {
+  if (p.type === 'service') return [];
+  if (p.type === 'bundle') return db.all('SELECT product_id id, qty FROM bundle_items WHERE bundle_id=?', p.id) as any;
+  return [{ id: p.id, qty: 1 }];
+}
+/** Incoming goods: average the supply price over the old and new units. */
+function receive(db: Db, shop: string, ref: string, it: Row, qty: number, user: string, kind: string) {
+  if (qty <= 0) return;
+  const cur = Math.max(0, stockQty(db, it.product_id, shop)), old = priceRow(db, it.product_id, shop);
+  const supply = Math.round(((cur * old.supply + qty * it.supply) / (cur + qty)) * 100) / 100;
+  db.run('INSERT INTO prices(product_id,shop_id,supply,retail) VALUES(?,?,?,?) ON CONFLICT(product_id,shop_id) DO UPDATE SET supply=excluded.supply, retail=excluded.retail',
+    it.product_id, shop, supply, it.retail || old.retail);
+  move(db, { product: it.product_id, shop, qty, kind, ref, user, supply: it.supply });
+}
+
+/* ───────── Products ───────── */
+
+export function ean13(n: number) {
+  const s = '20' + String(n).padStart(10, '0');
+  const sum = [...s].reduce((a, c, i) => a + Number(c) * (i % 2 ? 3 : 1), 0);
+  return s + ((10 - (sum % 10)) % 10);
+}
+export function saveProduct(db: Db, u: User, d: Row): string {
+  must(u, 'products.edit');
+  need(d.name?.trim(), 'Enter a product name');
+  return db.tx(() => {
+    const pid = d.id || id();
+    const old = d.id ? product(db, d.id) : null;
+    const type = old?.type ?? d.type ?? 'product';
+    const variative = old ? old.is_variative : d.is_variative ? 1 : 0;
+    need(['product', 'service', 'bundle'].includes(type), 'Unknown product type');
+    const barcode = String(d.barcode ?? '').trim() || (variative ? null : old?.barcode ?? ean13(db.next('barcode')));
+    const clash = barcode && db.get('SELECT name FROM products WHERE barcode=? AND id<>?', barcode, pid);
+    if (clash) throw new AppError(`Barcode ${barcode} already belongs to ${clash.name}`, 409);
+    const row = {
+      name: d.name.trim(), sku: String(d.sku ?? '').trim(), barcode, category_id: d.category_id || null, brand_id: d.brand_id || null, supplier_id: d.supplier_id || null,
+      unit: d.unit || 'pcs', divisible: d.divisible ? 1 : 0, description: d.description ?? '', attributes: JSON.stringify(d.attributes ?? {}),
+      min_stock: Number(d.min_stock) || 0, archived: d.archived ? 1 : 0,
+    };
+    if (old) db.update('products', pid, row);
+    else db.insert('products', { ...row, id: pid, type, parent_id: d.parent_id || null, is_variative: variative, created_at: now() });
+    if (d.retail !== undefined && !variative) {
+      const retail = int(d.retail || 0, 'Price');
+      if (d.shop_id) mustShop(u, d.shop_id);
+      const shops = d.shop_id ? [{ id: d.shop_id }] : db.all('SELECT id FROM shops');
+      for (const s of shops) {
+        const supply = d.supply === undefined || !can(u, 'products.cost') ? priceRow(db, pid, s.id).supply : Math.max(0, Number(d.supply) || 0);
+        db.run('INSERT INTO prices(product_id,shop_id,supply,retail) VALUES(?,?,?,?) ON CONFLICT(product_id,shop_id) DO UPDATE SET supply=excluded.supply, retail=excluded.retail', pid, s.id, supply, retail);
+      }
+    }
+    if (type === 'bundle' && (d.parts || !old)) {
+      need(d.parts?.length, 'A bundle needs at least one product');
+      db.run('DELETE FROM bundle_items WHERE bundle_id=?', pid);
+      for (const x of d.parts) {
+        const part = product(db, x.product_id);
+        need(part.type === 'product' && !part.is_variative, 'A bundle can only contain ordinary products');
+        db.insert('bundle_items', { bundle_id: pid, product_id: x.product_id, qty: qtyOf(x.qty) });
+      }
+    }
+    for (const v of d.variations ?? []) {
+      const label = Object.values(v.attributes ?? {}).filter(Boolean).join(' / ');
+      need(label, 'Every variation needs an attribute value');
+      saveProduct(db, u, { ...row, attributes: v.attributes, name: `${row.name} / ${label}`, barcode: v.barcode, sku: v.sku || row.sku, parent_id: pid, retail: v.retail ?? d.retail, supply: v.supply ?? d.supply });
+    }
+    if (!old) db.audit(u.id, 'product.create', row.name);
+    return pid;
+  });
+}
+/** Finds or creates the names used in an import file. */
+export function byName(db: Db, table: 'categories' | 'brands' | 'suppliers', name?: string): string | null {
+  const n = String(name ?? '').trim();
+  if (!n) return null;
+  const f = db.get(`SELECT id FROM ${table} WHERE name=? COLLATE NOCASE`, n);
+  return f ? f.id : db.insert(table, { id: id(), name: n }).id;
+}
+export function importProducts(db: Db, u: User, rows: Row[], shop_id: string) {
+  must(u, 'products.edit'); must(u, 'stock.import'); mustShop(u, shop_id);
+  need(rows?.length, 'The file has no rows');
+  return db.tx(() => {
+    const items: Row[] = [];
+    const seen = new Set<string>();
+    let created = 0;
+    rows.forEach((r, i) => {
+      const fail = (m: string) => { throw new AppError(`Row ${i + 2}: ${m}`); };
+      if (!String(r.name ?? '').trim()) fail('name is empty');
+      const retail = Number(r.retail || NaN), supply = Number(r.supply || 0), qty = Number(r.qty || 0);
+      if (!Number.isSafeInteger(retail) || retail < 0) fail('retail must be a whole number');
+      if (!(supply >= 0)) fail('supply must be a number');
+      if (!(qty >= 0)) fail('qty must be a number');
+      const code = String(r.barcode ?? '').trim();
+      if (code && seen.has(code)) fail(`barcode ${code} appears twice`);
+      seen.add(code);
+      let pid = code ? db.get('SELECT id FROM products WHERE barcode=?', code)?.id : null;
+      if (!pid) {
+        pid = saveProduct(db, u, { name: String(r.name), sku: r.sku, barcode: code, category_id: byName(db, 'categories', r.category), brand_id: byName(db, 'brands', r.brand), supplier_id: byName(db, 'suppliers', r.supplier), unit: r.unit || 'pcs', retail, supply });
+        created++;
+      }
+      if (qty > 0) items.push({ product_id: pid, qty, supply, retail });
+    });
+    if (items.length) advanceDocument(db, u, saveDocument(db, u, { type: 'import', shop_id, items, comment: 'File import' }), 'finish');
+    return { created, existing: rows.length - created, stocked: items.length };
+  });
+}
+
+/* ───────── Warehouse documents ───────── */
+
+export const DOC_PERM: Record<string, string> = { import: 'stock.import', order: 'stock.import', order_return: 'stock.import', transfer: 'stock.transfer', writeoff: 'stock.writeoff', stocktaking: 'stock.count', repricing: 'stock.reprice' };
+
+export function saveDocument(db: Db, u: User, d: Row): string {
+  const old = d.id ? db.get('SELECT * FROM documents WHERE id=?', d.id) : null;
+  if (d.id && !old) throw new AppError('Document not found', 404);
+  if (old && old.status !== 'draft') throw new AppError('Only a draft can be changed', 409);
+  const type = old?.type ?? d.type;
+  need(DOC_PERM[type], 'Unknown document type');
+  must(u, DOC_PERM[type]);
+  const shop = old?.shop_id ?? d.shop_id;
+  need(shop && db.get('SELECT 1 FROM shops WHERE id=?', shop), 'Choose a shop');
+  mustShop(u, shop);
+  if (type === 'transfer') need(d.to_shop_id && d.to_shop_id !== shop, 'Choose a different destination shop');
+  if (type === 'order' || type === 'order_return') need(d.supplier_id, 'Choose a supplier');
+  if (type === 'writeoff') need(String(d.reason ?? '').trim(), 'Enter a reason');
+  return db.tx(() => {
+    const doc = old?.id ?? id();
+    const row = { to_shop_id: type === 'transfer' ? d.to_shop_id : null, supplier_id: d.supplier_id || null, reason: d.reason ?? '', comment: d.comment ?? '', full_count: d.full_count ? 1 : 0 };
+    if (old) db.update('documents', doc, row);
+    else db.insert('documents', { ...row, id: doc, number: db.next(`doc_${type}`), type, status: 'draft', shop_id: shop, user_id: u.id, created_at: now() });
+    const before = new Map(db.all('SELECT * FROM document_items WHERE doc_id=?', doc).map((x) => [x.product_id, x]));
+    db.run('DELETE FROM document_items WHERE doc_id=?', doc);
+    const seen = new Set<string>();
+    for (const it of d.items ?? []) {
+      const p = product(db, it.product_id);
+      need(p.type === 'product' || type === 'repricing', `${p.name}: only ordinary products have stock`);
+      need(!p.is_variative, `${p.name}: choose a variation`);
+      need(!seen.has(p.id), `${p.name} is listed twice`);
+      seen.add(p.id);
+      const pr = priceRow(db, p.id, shop), prev = before.get(p.id);
+      const item: Row = {
+        id: prev?.id ?? id(), doc_id: doc, product_id: p.id, qty: 0, fact_qty: null,
+        supply: it.supply == null || it.supply === '' ? pr.supply : Math.max(0, Number(it.supply) || 0),
+        retail: it.retail == null || it.retail === '' ? pr.retail : int(it.retail, 'Price'),
+      };
+      if (type === 'stocktaking') {
+        item.fact_qty = qtyOf(it.fact_qty ?? 0, 'Counted quantity', true);
+        // Freeze the expected quantity when the count is entered, so the till can keep selling meanwhile.
+        item.qty = prev && prev.fact_qty === item.fact_qty ? prev.qty : stockQty(db, p.id, shop);
+      } else if (type !== 'repricing') item.qty = qtyOf(it.qty);
+      db.insert('document_items', item);
+    }
+    return doc;
+  });
+}
+
+export function advanceDocument(db: Db, u: User, docId: string, action: 'send' | 'finish' | 'cancel', facts: Record<string, number> = {}) {
+  need(['send', 'finish', 'cancel'].includes(action), 'Unknown action');
+  return db.tx(() => {
+    const doc = db.get('SELECT * FROM documents WHERE id=?', docId);
+    if (!doc) throw new AppError('Document not found', 404);
+    must(u, DOC_PERM[doc.type]);
+    const items = db.all('SELECT * FROM document_items WHERE doc_id=?', docId);
+    const mv = (it: Row, shop: string, qty: number, kind: string) => { if (qty) move(db, { product: it.product_id, shop, qty, kind, ref: docId, user: u.id }); };
+    const set = (status: string) => db.update('documents', docId, { status, ...(status === 'sent' ? { sent_at: now() } : { finished_at: now() }) });
+    const twoStep = doc.type === 'transfer' || doc.type === 'order';
+
+    if (action === 'cancel') {
+      if (doc.status !== 'draft' && doc.status !== 'sent') throw new AppError('This document is already closed', 409);
+      mustShop(u, doc.shop_id);
+      if (doc.type === 'transfer' && doc.status === 'sent') for (const it of items) mv(it, doc.shop_id, it.qty, 'transfer_back');
+      set('cancelled');
+    } else {
+      need(items.length || (doc.type === 'stocktaking' && doc.full_count), 'Add at least one product');
+      if (action === 'send') {
+        if (!twoStep || doc.status !== 'draft') throw new AppError('This document cannot be sent', 409);
+        mustShop(u, doc.shop_id);
+        if (doc.type === 'transfer') for (const it of items) mv(it, doc.shop_id, -it.qty, 'transfer_out');
+        set('sent');
+      } else {
+        if (doc.status !== (twoStep ? 'sent' : 'draft')) throw new AppError(twoStep ? 'Send the document first' : 'This document is already closed', 409);
+        mustShop(u, doc.type === 'transfer' ? doc.to_shop_id : doc.shop_id);
+        for (const it of items) {
+          if (twoStep) {
+            it.fact = facts[it.product_id] === undefined ? it.qty : qtyOf(facts[it.product_id], 'Received quantity', true);
+            db.run('UPDATE document_items SET fact_qty=? WHERE id=?', it.fact, it.id);
+          }
+          switch (doc.type) {
+            case 'import': receive(db, doc.shop_id, docId, it, it.qty, u.id, 'import'); break;
+            case 'order': receive(db, doc.shop_id, docId, it, it.fact, u.id, 'order'); break;
+            case 'order_return': mv(it, doc.shop_id, -it.qty, 'order_return'); break;
+            case 'writeoff': mv(it, doc.shop_id, -it.qty, 'writeoff'); break;
+            case 'transfer': {
+              need(it.fact <= it.qty, 'You cannot receive more than was sent');
+              const src = priceRow(db, it.product_id, doc.shop_id), dst = priceRow(db, it.product_id, doc.to_shop_id);
+              receive(db, doc.to_shop_id, docId, { product_id: it.product_id, supply: src.supply, retail: dst.retail || src.retail }, it.fact, u.id, 'transfer_in');
+              mv(it, doc.shop_id, q3(it.qty - it.fact), 'transfer_back');
+              break;
+            }
+            case 'stocktaking': {
+              const d = q3(it.fact_qty - it.qty);
+              if (d) move(db, { product: it.product_id, shop: doc.shop_id, qty: d, kind: 'stocktaking', ref: docId, user: u.id, allowNegative: true });
+              break;
+            }
+            case 'repricing':
+              db.run('INSERT INTO prices(product_id,shop_id,supply,retail) VALUES(?,?,0,?) ON CONFLICT(product_id,shop_id) DO UPDATE SET retail=excluded.retail', it.product_id, doc.shop_id, it.retail);
+              break;
+          }
+        }
+        if (doc.type === 'stocktaking' && doc.full_count) {
+          // A full count means that anything not counted is not there.
+          for (const s of db.all('SELECT s.product_id, s.qty FROM stock s WHERE s.shop_id=? AND s.qty<>0 AND s.product_id NOT IN (SELECT product_id FROM document_items WHERE doc_id=?)', doc.shop_id, docId)) {
+            const pr = priceRow(db, s.product_id, doc.shop_id);
+            db.insert('document_items', { id: id(), doc_id: docId, product_id: s.product_id, qty: s.qty, fact_qty: 0, supply: pr.supply, retail: pr.retail });
+            move(db, { product: s.product_id, shop: doc.shop_id, qty: -s.qty, kind: 'stocktaking', ref: docId, user: u.id, allowNegative: true });
+          }
+        }
+        set('finished');
+      }
+    }
+    db.audit(u.id, `${doc.type}.${action}`, `#${doc.number}`);
+  });
+}
+
+/* ───────── Shifts and money ───────── */
+
+export const openShift = (db: Db, cashbox: string) => db.get('SELECT * FROM shifts WHERE cashbox_id=? AND closed_at IS NULL', cashbox);
+export const cashbox = (db: Db, u: User, c: string) => { const r = c && db.get('SELECT * FROM cashboxes WHERE id=?', c); if (!r) throw new AppError('Choose a till', 404); mustShop(u, r.shop_id); return r; };
+export const cashType = (db: Db) => db.get('SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1')!.id as string;
+const payType = (db: Db, p: string) => need(p && db.get('SELECT 1 FROM payment_types WHERE id=?', p), 'Choose a payment type');
+export function shiftCash(db: Db, s: Row): number {
+  return s.opening + db.get('SELECT COALESCE(SUM(o.amount),0) a FROM cash_ops o JOIN payment_types t ON t.id=o.payment_type_id WHERE o.shift_id=? AND t.is_cash=1', s.id)!.a;
+}
+export function startShift(db: Db, u: User, d: Row) {
+  must(u, 'shift.manage'); cashbox(db, u, d.cashbox_id);
+  if (openShift(db, d.cashbox_id)) throw new AppError('This till already has an open shift', 409);
+  const s = id();
+  db.insert('shifts', { id: s, cashbox_id: d.cashbox_id, opened_by: u.id, opened_at: now(), opening: int(d.opening ?? 0, 'Opening cash') });
+  return s;
+}
+export function endShift(db: Db, u: User, d: Row) {
+  must(u, 'shift.manage'); cashbox(db, u, d.cashbox_id);
+  return db.tx(() => {
+    const s = openShift(db, d.cashbox_id);
+    if (!s) throw new AppError('No open shift', 409);
+    const expected = shiftCash(db, s), counted = int(d.counted, 'Counted cash');
+    db.update('shifts', s.id, { closed_at: now(), closed_by: u.id, expected, counted });
+    db.audit(u.id, 'shift.close', `expected ${expected}, counted ${counted}`);
+    return { id: s.id, expected, counted, difference: counted - expected };
+  });
+}
+function cashOp(db: Db, u: User, o: Row) {
+  return db.insert('cash_ops', { id: id(), shift_id: openShift(db, o.cashbox_id)?.id ?? null, user_id: u.id, at: now(), comment: '', ...o }).id;
+}
+export function moneyOperation(db: Db, u: User, d: Row) {
+  must(u, 'finance.edit'); cashbox(db, u, d.cashbox_id);
+  const amount = int(d.amount, 'Amount', 1);
+  payType(db, d.payment_type_id);
+  return db.tx(() => {
+    const base = { cashbox_id: d.cashbox_id, payment_type_id: d.payment_type_id, comment: d.comment ?? '' };
+    switch (d.kind) {
+      case 'income': case 'expense':
+        need(d.category_id && db.get('SELECT 1 FROM fin_categories WHERE id=? AND kind=?', d.category_id, d.kind), 'Choose a category');
+        cashOp(db, u, { ...base, kind: d.kind, category_id: d.category_id, amount: d.kind === 'income' ? amount : -amount }); break;
+      case 'supplier_pay':
+        need(d.supplier_id && db.get('SELECT 1 FROM suppliers WHERE id=?', d.supplier_id), 'Choose a supplier');
+        cashOp(db, u, { ...base, kind: 'supplier_pay', supplier_id: d.supplier_id, amount: -amount }); break;
+      case 'collection': cashOp(db, u, { ...base, kind: 'collection', amount: -amount }); break;
+      case 'transfer': {
+        cashbox(db, u, d.to_cashbox_id);
+        const to = d.to_payment_type_id || d.payment_type_id, ref = id();
+        payType(db, to);
+        need(d.to_cashbox_id !== d.cashbox_id || to !== d.payment_type_id, 'Choose a different destination');
+        cashOp(db, u, { ...base, kind: 'transfer_out', amount: -amount, ref_id: ref });
+        cashOp(db, u, { ...base, kind: 'transfer_in', amount, cashbox_id: d.to_cashbox_id, payment_type_id: to, ref_id: ref }); break;
+      }
+      default: throw new AppError('Unknown operation');
+    }
+    db.audit(u.id, `money.${d.kind}`, String(amount));
+  });
+}
+export function supplierBalance(db: Db, s: string) {
+  const got = db.get(`SELECT COALESCE(SUM(CASE d.type WHEN 'order_return' THEN -i.qty WHEN 'order' THEN COALESCE(i.fact_qty,i.qty) ELSE i.qty END * i.supply),0) a
+    FROM documents d JOIN document_items i ON i.doc_id=d.id WHERE d.supplier_id=? AND d.status='finished' AND d.type IN('import','order','order_return')`, s)!.a;
+  const paid = -db.get("SELECT COALESCE(SUM(amount),0) a FROM cash_ops WHERE kind='supplier_pay' AND supplier_id=?", s)!.a;
+  return { received: Math.round(got), paid: paid || 0, owed: Math.round(got) - paid };
+}
+
+/* ───────── Customers ───────── */
+
+export function saveCustomer(db: Db, u: User, d: Row): string {
+  must(u, 'customers.edit');
+  need(d.name?.trim(), 'Enter a name');
+  const phone = String(d.phone ?? '').replace(/[^\d+]/g, '') || null;
+  const clash = phone && db.get('SELECT name FROM customers WHERE phone=? AND id<>?', phone, d.id ?? '');
+  if (clash) throw new AppError(`This phone already belongs to ${clash.name}`, 409);
+  const row = { name: d.name.trim(), phone, birth_date: d.birth_date || null, gender: d.gender ?? '', address: d.address ?? '', tags: JSON.stringify(d.tags ?? []), loyalty_id: d.loyalty_id || null };
+  if (d.id) { db.update('customers', d.id, row); return d.id; }
+  const c = id();
+  db.insert('customers', { ...row, id: c, loyalty_id: row.loyalty_id ?? db.get('SELECT id FROM loyalty WHERE is_default=1')?.id ?? null, card_code: ean13(db.next('card') + 9_000_000_000), shop_id: d.shop_id ?? null, created_at: now() });
+  return c;
+}
+/** Net purchases of a customer, which decide the loyalty level. */
+export const customerSpent = (db: Db, c: string): number => db.get('SELECT COALESCE(SUM(total),0) t FROM orders WHERE customer_id=?', c)!.t;
+export function customerLoyalty(db: Db, c: Row) {
+  const l = c.loyalty_id && db.get('SELECT * FROM loyalty WHERE id=?', c.loyalty_id);
+  if (!l) return { kind: null as string | null, percent: 0, name: '' };
+  return { kind: l.kind as string, name: l.name as string, percent: tierPercent(JSON.parse(l.tiers), customerSpent(db, c.id)) };
+}
+export const debtLeft = (d: Row): number => d.amount - d.paid - d.cancelled;
+/* ───────── Product photos ───────── */
+
+const jpeg = (v: unknown, max: number): Buffer => {
+  const b = Buffer.from(typeof v === 'string' ? v : '', 'base64');
+  need(b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff, 'This is not a photo');
+  need(b.length <= max, 'The photo is too large');
+  return b;
+};
+export function addPhoto(db: Db, u: User, productId: string, d: Row) {
+  must(u, 'products.edit'); product(db, productId);
+  const full = jpeg(d.full, 2_000_000), thumb = jpeg(d.thumb, 100_000);
+  return db.tx(() => {
+    const x = db.get('SELECT COUNT(*) n, COALESCE(MAX(sort),-1) top FROM photos WHERE product_id=?', productId)!;
+    need(x.n < 10, 'A product can have up to 10 photos');
+    const pid = id(); db.insert('photos', { id: pid, product_id: productId, full, thumb, sort: x.top + 1 });
+    return pid;
+  });
+}
+export function mainPhoto(db: Db, u: User, photoId: string) {
+  must(u, 'products.edit');
+  const p = db.get('SELECT product_id FROM photos WHERE id=?', photoId);
+  if (!p) throw new AppError('Photo not found', 404);
+  db.run('UPDATE photos SET sort=(SELECT MIN(sort)-1 FROM photos WHERE product_id=?) WHERE id=?', p.product_id, photoId);
+}
+
+/** Takes one payment for everything a customer owes in this shop, the earliest due date first. */
+export function repayAll(db: Db, u: User, d: Row) {
+  must(u, 'debts.manage');
+  const box = cashbox(db, u, d.cashbox_id); let left = int(d.amount, 'Amount', 1);
+  return db.tx(() => {
+    const list = db.all('SELECT * FROM debts WHERE customer_id=? AND shop_id=? ORDER BY due_date IS NULL, due_date, at', d.customer_id ?? '', box.shop_id).filter((x) => debtLeft(x) > 0);
+    const owed = list.reduce((s, x) => s + debtLeft(x), 0);
+    need(left <= owed, `Only ${owed} is left to pay`);
+    for (const x of list) { if (!left) break; const part = Math.min(left, debtLeft(x)); repayDebt(db, u, { ...d, debt_id: x.id, amount: part }); left -= part; }
+  });
+}
+export function repayDebt(db: Db, u: User, d: Row) {
+  must(u, 'debts.manage'); cashbox(db, u, d.cashbox_id); payType(db, d.payment_type_id);
+  const amount = int(d.amount, 'Amount', 1);
+  return db.tx(() => {
+    const debt = db.get('SELECT * FROM debts WHERE id=?', d.debt_id);
+    if (!debt) throw new AppError('Debt not found', 404);
+    mustShop(u, debt.shop_id);
+    need(amount <= debtLeft(debt), `Only ${debtLeft(debt)} is left to pay`);
+    need(openShift(db, d.cashbox_id), 'Open a shift first');
+    db.update('debts', debt.id, { paid: debt.paid + amount });
+    cashOp(db, u, { kind: 'debt_repay', cashbox_id: d.cashbox_id, payment_type_id: d.payment_type_id, amount, ref_id: debt.id });
+  });
+}
+
+/* ───────── Sales ───────── */
+
+export function loadPromos(db: Db): Promo[] {
+  return db.all('SELECT * FROM promos').map((p) => ({ ...p, shop_ids: JSON.parse(p.shop_ids), product_ids: JSON.parse(p.product_ids), category_ids: JSON.parse(p.category_ids), config: JSON.parse(p.config) })) as any;
+}
+export type SaleIn = {
+  client_ref: string; cashbox_id: string; held_id?: string | null; customer_id?: string | null; promo_code?: string | null; comment?: string;
+  lines: { product_id: string; qty: number; seller_id?: string | null; manual?: Manual | null; price?: number }[];
+  cart_manual?: Manual | null;
+  returns?: { item_id: string; qty: number }[];
+  payments: { payment_type_id: string; amount: number }[];
+  cashback?: number; gift?: { code: string; amount: number } | null; debt?: { amount: number; due_date?: string | null } | null;
+  /** Set for sales made while the till had no connection. */
+  offline?: { at: string } | null;
+};
+type RetLine = { item: Row; qty: number; sum: number; supply: number; discount: number };
+
+function planReturn(db: Db, u: User, list: SaleIn['returns']) {
+  if (!list?.length) return null;
+  must(u, 'sales.return');
+  const lines: RetLine[] = [];
+  let order: Row | undefined;
+  const seen = new Set<string>();
+  for (const r of list) {
+    const item = db.get("SELECT * FROM order_items WHERE id=? AND kind='sale'", r.item_id);
+    if (!item) throw new AppError('Sold item not found', 404);
+    need(!seen.has(item.id), 'An item is listed twice'); seen.add(item.id);
+    need(!order || order.id === item.order_id, 'Return items from one receipt at a time');
+    order ??= db.get('SELECT * FROM orders WHERE id=?', item.order_id)!;
+    const qty = qtyOf(r.qty), done = item.returned_qty;
+    need(q3(done + qty) <= item.qty, 'You cannot return more than was sold');
+    // Cumulative rounding: returning everything in pieces gives back exactly what was paid.
+    const part = (v: number) => Math.round((v * (done + qty)) / item.qty) - Math.round((v * done) / item.qty);
+    lines.push({ item, qty, sum: part(item.total), supply: part(item.supply_sum), discount: part(item.discount) });
+  }
+  const o = order!;
+  mustShop(u, o.shop_id);
+  const sum = lines.reduce((s, l) => s + l.sum, 0);
+  // What the original receipt charged for goods (an exchange receipt nets returned goods off its total).
+  const sold = db.get("SELECT SUM(total) t FROM order_items WHERE order_id=? AND kind='sale'", o.id)!.t;
+  const share = (v: number) => (sold ? Math.round((v * (o.returned_sum + sum)) / sold) - Math.round((v * o.returned_sum) / sold) : 0);
+  const cashbackBack = share(o.cashback_used), cashbackLost = share(o.cashback_earned);
+  const debt = db.get('SELECT * FROM debts WHERE order_id=?', o.id);
+  const debtCancel = debt ? Math.min(debtLeft(debt), sum - cashbackBack) : 0;
+  return { order: o, lines, sum, cashbackBack, cashbackLost, debt, debtCancel, money: sum - cashbackBack - debtCancel };
+}
+
+function quoteLines(db: Db, u: User, d: SaleIn, shop: string, at: string) {
+  const customer = d.customer_id ? db.get('SELECT * FROM customers WHERE id=?', d.customer_id) : undefined;
+  if (d.customer_id && !customer) throw new AppError('Customer not found', 404);
+  const loyalty = customer ? customerLoyalty(db, customer) : { kind: null, percent: 0, name: '' };
+  if (d.cart_manual?.value || d.lines.some((l) => l.manual?.value)) must(u, 'sales.discount');
+  const products = d.lines.map((l) => {
+    const p = product(db, l.product_id);
+    need(!p.is_variative, `${p.name}: choose a variation`);
+    need(!p.archived || d.offline, `${p.name} is archived`);
+    const qty = qtyOf(l.qty);
+    need(p.divisible || Number.isInteger(qty), `${p.name} is sold in whole units`);
+    return { p, qty, price: d.offline && l.price !== undefined ? int(l.price, 'Price') : (priceRow(db, p.id, shop).retail as number) };
+  });
+  const input: LineIn[] = products.map((x, i) => ({ product_id: x.p.id, parent_id: x.p.parent_id, category_id: x.p.category_id, qty: x.qty, price: x.price, manual: d.lines[i].manual }));
+  const quote = priceCart(input, { promos: loadPromos(db), shopId: shop, now: at, code: d.promo_code, loyaltyPercent: loyalty.kind === 'discount' ? loyalty.percent : 0, cartManual: d.cart_manual });
+  return { customer, loyalty, products, quote };
+}
+
+/** What the customer has to pay (positive) or gets back (negative), before any payment is chosen. */
+export function quoteSale(db: Db, u: User, d: SaleIn) {
+  const box = cashbox(db, u, d.cashbox_id);
+  const { quote, loyalty, customer } = quoteLines(db, u, { ...d, lines: d.lines ?? [] }, box.shop_id, now());
+  const ret = planReturn(db, u, d.returns);
+  return { ...quote, due: quote.total - (ret?.money ?? 0), returned: ret?.sum ?? 0, returned_cashback: ret?.cashbackBack ?? 0, returned_debt: ret?.debtCancel ?? 0, loyalty, cashback_balance: customer?.cashback ?? 0 };
+}
+
+export function createSale(db: Db, u: User, d: SaleIn) {
+  need(d.client_ref, 'Missing receipt reference');
+  return db.tx(() => {
+    const dup = db.get('SELECT id,number FROM orders WHERE client_ref=?', d.client_ref);
+    if (dup) return { id: dup.id as string, number: dup.number as number, duplicate: true };
+    const box = cashbox(db, u, d.cashbox_id), shop = box.shop_id as string;
+    const shift = openShift(db, d.cashbox_id);
+    if (!shift) throw new AppError('Open a shift first', 409);
+    const lines = d.lines ?? [];
+    need(lines.length || d.returns?.length, 'The receipt is empty');
+    if (lines.length) must(u, 'sales.sell');
+    const offline = d.offline ?? null;
+    if (offline) need(!Number.isNaN(Date.parse(offline.at)) && Date.parse(offline.at) <= Date.now() + 60_000 && !d.returns?.length && !d.cashback && !d.gift && !d.debt, 'This sale cannot be made offline');
+    const at = offline ? new Date(offline.at).toISOString() : now();
+    const { customer, loyalty, products, quote } = quoteLines(db, u, { ...d, lines }, shop, at);
+    const ret = planReturn(db, u, d.returns);
+    if (ret) need(ret.order.shop_id === shop, 'Return the items in the shop that sold them');
+    const buyer = customer?.id ?? ret?.order.customer_id ?? null;
+
+    const due = quote.total - (ret?.money ?? 0);
+    const cashback = int(d.cashback ?? 0, 'Cashback'), gift = d.gift ? int(d.gift.amount, 'Gift card', 1) : 0, debt = d.debt ? int(d.debt.amount, 'Debt', 1) : 0;
+    const pays = (d.payments ?? []).filter((p) => p.amount !== 0);
+    for (const p of pays) {
+      need(Number.isSafeInteger(p.amount) && (offline ? p.amount > 0 : Math.sign(p.amount) === Math.sign(due)), 'Wrong payment amount');
+      payType(db, p.payment_type_id);
+    }
+    const paid = pays.reduce((s, p) => s + p.amount, 0);
+    if (cashback) need(customer && cashback <= customer.cashback, 'Not enough cashback');
+    if (debt) { must(u, 'sales.debt'); need(customer, 'Choose a customer to sell on credit'); }
+    if (cashback + gift + debt > Math.max(0, due)) throw new AppError('The payment is larger than the total');
+    const covered = paid + cashback + gift + debt;
+    // An offline receipt was already paid, so it is recorded with the money that was really taken.
+    if (covered !== due && !offline) throw new AppError(`Payment does not match: ${due} to pay, ${covered} entered`);
+    if (offline && paid !== quote.total) {
+      const gap = quote.total - paid; // prices or promotions changed after the till went offline
+      if (gap > 0) { let run = 0, given = 0; const was = quote.total; for (const l of quote.lines) { run += l.total; const t = Math.round((gap * run) / was); l.total -= t - given; given = t; } }
+      else quote.lines[0].total -= gap;
+      quote.total = paid; quote.discount = quote.subtotal - paid;
+      db.audit(u.id, 'sale.offline_difference', String(gap));
+    }
+
+    const order = id(), type = !ret ? 'SALE' : lines.length ? 'EXCHANGE' : 'RETURN';
+    const earned = customer && loyalty.kind === 'cashback' ? Math.floor((Math.max(0, quote.total - cashback) * loyalty.percent) / 100) : 0;
+    const number = db.next('order');
+    db.insert('orders', {
+      id: order, client_ref: d.client_ref, number, type, shop_id: shop, cashbox_id: box.id, shift_id: shift.id, cashier_id: u.id, customer_id: buyer, parent_id: ret?.order.id ?? null,
+      subtotal: quote.subtotal, discount: quote.discount, total: quote.total - (ret?.sum ?? 0), refunded: ret?.money ?? 0, cashback_used: cashback, cashback_earned: earned,
+      promo_code: d.promo_code || null, comment: d.comment ?? '', offline: offline ? 1 : 0, at,
+    });
+    if (d.held_id) db.run('DELETE FROM held WHERE id=? AND shop_id=?', d.held_id, shop);
+
+    if (ret) {
+      for (const l of ret.lines) {
+        db.insert('order_items', { id: id(), order_id: order, kind: 'return', ref_item_id: l.item.id, product_id: l.item.product_id, seller_id: l.item.seller_id, qty: l.qty, price: l.item.price, supply_sum: l.supply, discount: l.discount, total: l.sum });
+        db.run('UPDATE order_items SET returned_qty=? WHERE id=?', q3(l.item.returned_qty + l.qty), l.item.id);
+        for (const x of parts(db, product(db, l.item.product_id))) move(db, { product: x.id, shop, qty: q3(x.qty * l.qty), kind: 'return', ref: order, user: u.id });
+      }
+      db.run('UPDATE orders SET returned_sum=returned_sum+? WHERE id=?', ret.sum, ret.order.id);
+      if (ret.debtCancel) db.run('UPDATE debts SET cancelled=cancelled+? WHERE id=?', ret.debtCancel, ret.debt!.id);
+      if (ret.order.customer_id) db.run('UPDATE customers SET cashback=cashback+? WHERE id=?', ret.cashbackBack - ret.cashbackLost, ret.order.customer_id);
+    }
+    lines.forEach((l, i) => {
+      const { p, qty, price } = products[i], ql = quote.lines[i];
+      let cost = p.type === 'service' ? priceRow(db, p.id, shop).supply * qty : 0;
+      for (const x of parts(db, p)) {
+        cost += priceRow(db, x.id, shop).supply * x.qty * qty;
+        move(db, { product: x.id, shop, qty: -q3(x.qty * qty), kind: 'sale', ref: order, user: u.id, at, allowNegative: !!offline });
+      }
+      db.insert('order_items', { id: id(), order_id: order, kind: 'sale', product_id: p.id, seller_id: l.seller_id || u.id, qty, price, supply_sum: Math.round(cost), discount: ql.base - ql.total, total: ql.total, promo_id: ql.promo_id, promo_sum: ql.promo });
+    });
+    for (const p of pays) cashOp(db, u, { kind: p.amount > 0 ? 'sale' : 'return', cashbox_id: box.id, payment_type_id: p.payment_type_id, amount: p.amount, ref_id: order, at });
+    if (customer && (cashback || earned)) db.run('UPDATE customers SET cashback=cashback+? WHERE id=?', earned - cashback, customer.id);
+    if (gift) {
+      const g = db.get('SELECT * FROM gift_cards WHERE code=?', d.gift!.code.trim());
+      if (!g || g.status !== 'active') throw new AppError('This gift card is not active');
+      need(!g.expires_at || g.expires_at >= now().slice(0, 10), 'This gift card has expired');
+      need(gift <= g.balance, `The gift card has only ${g.balance} left`);
+      db.update('gift_cards', g.id, { balance: g.balance - gift, status: g.balance === gift ? 'used' : 'active' });
+      db.insert('gift_uses', { id: id(), card_id: g.id, order_id: order, amount: gift });
+    }
+    if (debt) db.insert('debts', { id: id(), customer_id: customer!.id, order_id: order, shop_id: shop, amount: debt, due_date: d.debt!.due_date || null, at });
+    return { id: order, number, duplicate: false };
+  });
+}
+
+export function holdCart(db: Db, u: User, d: Row): string {
+  must(u, 'sales.sell'); mustShop(u, d.shop_id);
+  need(d.cart?.lines?.length, 'The receipt is empty');
+  return db.tx(() => {
+    const h = id();
+    if (d.replaces) db.run('DELETE FROM held WHERE id=? AND shop_id=?', d.replaces, d.shop_id);
+    db.insert('held', { id: h, number: db.next('held'), shop_id: d.shop_id, customer_id: d.cart.customer?.id ?? null, cart: JSON.stringify(d.cart), until: d.until || null, comment: d.comment ?? '', user_id: u.id, at: now() });
+    for (const l of d.cart.lines) for (const x of parts(db, product(db, l.product_id))) {
+      const qty = q3(x.qty * qtyOf(l.qty));
+      if (stockQty(db, x.id, d.shop_id) - heldQty(db, x.id, d.shop_id) < qty) throw new AppError(`Not enough stock: ${product(db, x.id).name}`, 409);
+      db.insert('held_items', { held_id: h, product_id: x.id, shop_id: d.shop_id, qty });
+    }
+    return h;
+  });
+}
+export function sellGiftCard(db: Db, u: User, d: Row) {
+  must(u, 'sales.sell'); cashbox(db, u, d.cashbox_id); payType(db, d.payment_type_id);
+  return db.tx(() => {
+    const g = db.get('SELECT * FROM gift_cards WHERE code=?', String(d.code ?? '').trim());
+    if (!g) throw new AppError('Gift card not found', 404);
+    need(g.status === 'new', 'This gift card was already sold');
+    need(openShift(db, d.cashbox_id), 'Open a shift first');
+    db.update('gift_cards', g.id, { status: 'active', sold_at: now() });
+    // Money in, but not revenue: revenue is counted when the card is spent.
+    cashOp(db, u, { kind: 'gift_sale', cashbox_id: d.cashbox_id, payment_type_id: d.payment_type_id, amount: g.amount, ref_id: g.id });
+  });
+}

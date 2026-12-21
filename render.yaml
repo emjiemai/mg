@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: mg
+    runtime: node
+    region: frankfurt
+    # The free plan has no disk, so it would lose the data at every restart.
+    plan: 0.5c-512mb
+    buildCommand: npm ci --include=dev && npm test && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/state
+    envVars:
+      - key: NODE_VERSION
+        value: 24.24.0
+      - key: DB_FILE
+        value: /var/data/shop.db
+      # Needed once, to create the owner account.
+      - key: SETUP_CODE
+        generateValue: true
+    disk:
+      name: shop-data
+      mountPath: /var/data
+      sizeGB: 5

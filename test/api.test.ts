@@ -1,0 +1,107 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Db } from '../server/db.ts';
+import { createApp } from '../server/app.ts';
+import { localDay, REPORTS } from '../server/reports.ts';
+
+function client(app: ReturnType<typeof createApp>) {
+  let cookie = '';
+  return async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const r = await app.request(`http://localhost${path}`, { method, headers: { host: 'localhost', cookie, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    return { status: r.status, data: (await r.json()) as any };
+  };
+}
+
+test('whole trading day over the API, and every report agrees with it', async () => {
+  const db = new Db(':memory:'), app = createApp(db), api = client(app);
+  assert.equal((await api('GET', '/api/boot')).status, 401);
+  assert.equal((await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' })).status, 200);
+  assert.equal((await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'x', password: 'test-password' })).status, 409);
+  assert.equal((await api('POST', '/api/shops', { name: 'B' }, { origin: 'https://evil.example' })).status, 403);
+  const boot = (await api('GET', '/api/boot')).data, shop = boot.shops[0].id, till = boot.cashboxes[0].id, cash = boot.payment_types[0].id;
+  await api('POST', '/api/shifts/open', { cashbox_id: till, opening: 0 });
+  assert.deepEqual((await api('POST', '/api/products/import', { shop_id: shop, rows: [{ name: 'Cup', retail: '1000', supply: '400', qty: '10', category: 'Home', supplier: 'S' }] })).data, { created: 1, existing: 0, stocked: 1 });
+  const cup = (await api('GET', '/api/catalog')).data.products[0];
+  assert.equal(cup.qty, 10);
+  const cu = (await api('POST', '/api/customers', { name: 'Ann', phone: '+998901112233' })).data.id;
+  const sale = await api('POST', '/api/sales', { client_ref: '1', cashbox_id: till, customer_id: cu, lines: [{ product_id: cup.id, qty: 3 }], payments: [{ payment_type_id: cash, amount: 3000 }] });
+  assert.equal(sale.status, 200);
+  const receipt = (await api('GET', `/api/sales/${sale.data.id}`)).data;
+  assert.equal((await api('POST', '/api/sales', { client_ref: '2', cashbox_id: till, lines: [], returns: [{ item_id: receipt.items[0].id, qty: 1 }], payments: [{ payment_type_id: cash, amount: -1000 }] })).status, 200);
+  const cat = boot.fin_categories.find((x: any) => x.kind === 'expense').id;
+  await api('POST', '/api/money', { kind: 'expense', cashbox_id: till, payment_type_id: cash, category_id: cat, amount: 200 });
+  const off = (await api('POST', '/api/documents', { type: 'writeoff', reason: 'Broken', shop_id: shop, items: [{ product_id: cup.id, qty: 1 }] })).data.id;
+  assert.equal((await api('POST', `/api/documents/${off}/finish`, {})).status, 200);
+
+  const day = localDay(), rep = async (n: string) => { const r = await api('GET', `/api/reports/${n}?from=${day}&to=${day}`); assert.equal(r.status, 200, `${n}: ${JSON.stringify(r.data)}`); return r.data; };
+  for (const n of Object.keys(REPORTS)) await rep(n);
+  for (const n of ['summary', 'sellers', 'products', 'categories', 'brands', 'suppliers', 'customers']) { const t = (await rep(n)).totals; assert.deepEqual([t.gross, t.returned_sum, t.net, t.cost, t.profit, t.average], [3000, 1000, 2000, 800, 1200, 3000], n); }
+  const pnl = Object.fromEntries((await rep('pnl')).rows.map((r: any) => [r.row, r.amount]));
+  assert.equal(pnl['Net profit'], 1200 - 200 - 400);
+  const flow = (await rep('cashflow')).totals; assert.equal(flow.in - flow.out, 1800);
+  const perf = (await rep('performance')).rows[0]; assert.deepEqual([perf.begin, perf.came, perf.sold, perf.returned, perf.off, perf.end], [0, 10, 3, 1, 1, 7]);
+  assert.equal((await rep('stock')).totals.qty, 7);
+  const dash = (await api('GET', `/api/dashboard?from=${day}&to=${day}`)).data; assert.equal(dash.now.net, 2000); assert.equal(dash.now.new_customers, 1);
+  assert.equal((await api('POST', '/api/shifts/close', { cashbox_id: till, counted: 1800 })).data.difference, 0);
+});
+
+test('a cashier cannot see costs, reports, settings or other shops', async () => {
+  const db = new Db(':memory:'), app = createApp(db), owner = client(app), cashier = client(app);
+  await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  const b = (await owner('POST', '/api/shops', { name: 'B' })).data.id;
+  const s = (await owner('GET', '/api/settings')).data, boot = (await owner('GET', '/api/boot')).data, a = boot.shops[0].id;
+  await owner('POST', '/api/products', { name: 'Cup', retail: 1000, supply: 400 });
+  const role = s.roles.find((r: any) => r.name === 'Cashier').id;
+  assert.equal((await owner('POST', '/api/users', { name: 'C', login: 'cash', password: 'test-password', role_id: role, shop_ids: [a] })).status, 200);
+  assert.equal((await cashier('POST', '/api/login', { login: 'cash', password: 'nope' })).status, 401);
+  assert.equal((await cashier('POST', '/api/login', { login: 'CASH', password: 'test-password' })).status, 200);
+  assert.deepEqual((await cashier('GET', '/api/boot')).data.shops.map((x: any) => x.id), [a]);
+  assert.equal((await cashier('GET', '/api/catalog')).data.products[0].supply, null);
+  for (const p of ['/api/reports/pnl', '/api/dashboard', '/api/settings', `/api/catalog?shop=${b}`, '/api/money', '/api/suppliers']) assert.equal((await cashier('GET', p)).status, 403, p);
+  assert.equal((await cashier('POST', '/api/users', { name: 'X', login: 'x', password: 'test-password', role_id: s.roles[0].id })).status, 403);
+  const me = s.users[0];
+  assert.equal((await owner('POST', '/api/users', { ...me, active: false })).status, 409);
+});
+
+test('login is throttled after repeated failures', async () => {
+  const db = new Db(':memory:'), api = client(createApp(db));
+  await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  for (let i = 0; i < 5; i++) assert.equal((await api('POST', '/api/login', { login: 'owner', password: 'bad' })).status, 401);
+  assert.equal((await api('POST', '/api/login', { login: 'owner', password: 'test-password' })).status, 429);
+});
+
+test('an employee changes their own password; other devices are signed out', async () => {
+  const db = new Db(':memory:'), app = createApp(db), one = client(app), two = client(app), boss = client(app);
+  await boss('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  assert.equal((await one('GET', '/api/account')).status, 401);
+  const role = (await boss('GET', '/api/settings')).data.roles.find((r: any) => r.name === 'Cashier').id;
+  await boss('POST', '/api/users', { name: 'C', login: 'cash', password: 'test-password', role_id: role });
+  for (const x of [one, two]) await x('POST', '/api/login', { login: 'cash', password: 'test-password' });
+  const a = (await one('GET', '/api/account')).data; assert.deepEqual([a.name, a.role, a.shops, a.others], ['C', 'Cashier', null, 1]);
+  assert.equal((await one('POST', '/api/account/password', { current: 'nope', password: 'another-password' })).status, 400);
+  assert.equal((await one('POST', '/api/account/password', { current: 'test-password', password: 'short' })).status, 400);
+  assert.equal((await two('GET', '/api/account')).status, 200);
+  assert.equal((await one('POST', '/api/account/password', { current: 'test-password', password: 'another-password' })).status, 200);
+  assert.equal((await two('GET', '/api/account')).status, 401);
+  assert.equal((await one('GET', '/api/account')).data.others, 0);
+  assert.equal((await boss('GET', '/api/account')).status, 200);
+  assert.equal((await two('POST', '/api/login', { login: 'cash', password: 'test-password' })).status, 401);
+  assert.equal((await two('POST', '/api/login', { login: 'cash', password: 'another-password' })).status, 200);
+  await one('POST', '/api/account/sign-out-others', {}); assert.equal((await two('GET', '/api/account')).status, 401);
+  for (let i = 0; i < 5; i++) await one('POST', '/api/account/password', { current: 'bad', password: 'another-password' });
+  assert.equal((await one('POST', '/api/account/password', { current: 'another-password', password: 'third-password' })).status, 429);
+});
+
+test('online setup needs the code, and only an owner can download the data', async () => {
+  const app = createApp(new Db(':memory:'), { setupCode: 'secret-code' }), owner = client(app), d = { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' };
+  assert.equal((await owner('POST', '/api/setup', d)).status, 403);
+  assert.equal((await owner('POST', '/api/setup', { ...d, code: 'wrong' })).status, 403);
+  assert.equal((await owner('GET', '/api/backup')).status, 401);
+  assert.equal((await owner('POST', '/api/setup', { ...d, code: 'secret-code' })).status, 200);
+  const manager = (await owner('GET', '/api/settings')).data.roles.find((r: any) => r.name === 'Manager').id;
+  await owner('POST', '/api/users', { name: 'M', login: 'boss', password: 'test-password', role_id: manager, shop_ids: [], active: 1 });
+  const other = client(app);
+  assert.equal((await other('POST', '/api/login', { login: 'boss', password: 'test-password' })).status, 200);
+  assert.equal((await other('GET', '/api/backup')).status, 403);
+});

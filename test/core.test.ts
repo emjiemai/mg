@@ -1,0 +1,218 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Db } from '../server/db.ts';
+import * as c from '../server/core.ts';
+import { priceCart, type Promo } from '../shared/pricing.ts';
+
+let ref = 0;
+function shop() {
+  const db = new Db(':memory:');
+  const uid = c.setup(db, { company: 'T', shop: 'A', name: 'Owner', login: 'o', password: 'test-password' });
+  const u: c.User = { id: uid, name: 'Owner', login: 'o', permissions: [], shop_ids: [], is_owner: true };
+  const s = db.get('SELECT id FROM shops')!.id as string, box = db.get('SELECT id FROM cashboxes')!.id as string, cash = c.cashType(db);
+  c.startShift(db, u, { cashbox_id: box, opening: 100 });
+  const add = (name: string, retail: number, supply: number, qty: number) => {
+    const p = c.saveProduct(db, u, { name, retail, supply });
+    if (qty) c.advanceDocument(db, u, c.saveDocument(db, u, { type: 'import', shop_id: s, items: [{ product_id: p, qty, supply, retail }] }), 'finish');
+    return p;
+  };
+  const sell = (o: Partial<c.SaleIn>, amount?: number) => {
+    const d = { client_ref: `r${++ref}`, cashbox_id: box, lines: [], payments: [], ...o } as c.SaleIn;
+    if (amount !== undefined) d.payments = [{ payment_type_id: cash, amount }];
+    return c.createSale(db, u, d);
+  };
+  const st = (p: string, sh = s) => c.stockQty(db, p, sh);
+  const items = (o: string) => db.all('SELECT * FROM order_items WHERE order_id=?', o);
+  const drawer = () => c.shiftCash(db, c.openShift(db, box)!);
+  return { db, u, s, box, cash, add, sell, st, items, drawer };
+}
+const promo = (p: Partial<Promo>): Promo => ({ id: 'p', name: 'p', kind: 'PERCENT', code: null, starts_at: null, ends_at: null, active: 1, shop_ids: [], product_ids: [], category_ids: [], config: {}, ...p });
+const price = (lines: any[], o: any = {}) => priceCart(lines, { promos: [], shopId: 's', now: '2026-01-01', ...o });
+
+test('promotions: all seven kinds', () => {
+  const l = [{ product_id: 'a', qty: 2, price: 100 }, { product_id: 'b', qty: 1, price: 60 }];
+  const t = (p: Partial<Promo>) => price(l, { promos: [promo(p)] }).total;
+  assert.equal(t({ config: { percent: 10 } }), 234);
+  assert.equal(t({ kind: 'FIXED_PRICE', product_ids: ['a'], config: { price: 70 } }), 200);
+  assert.equal(t({ kind: 'N_PLUS_M', config: { buy: 2, free: 1 } }), 200);
+  assert.equal(t({ kind: 'N_PLUS_M', config: { buy: 3, free: 1 } }), 260);
+  const tiers = [{ from: 1, percent: 20 }, { from: 2, percent: 30 }, { from: 3, percent: 40 }];
+  assert.equal(t({ kind: 'CAROUSEL', config: { tiers } }), 156);
+  assert.equal(t({ kind: 'ITEM_COUNT_PRODUCT', config: { tiers } }), 188);
+  assert.equal(t({ kind: 'ITEM_COUNT_CART', product_ids: ['b'], config: { tiers } }), 236);
+  assert.equal(t({ kind: 'RECEIPT_SUM', config: { tiers: [{ from: 260, percent: 50 }] } }), 130);
+  assert.equal(t({ kind: 'RECEIPT_SUM', config: { tiers: [{ from: 261, percent: 50 }] } }), 260);
+});
+
+test('promo code, dates and loyalty never stack', () => {
+  const l = [{ product_id: 'a', qty: 1, price: 1000 }];
+  const p = promo({ code: 'NEW', config: { percent: 20 }, ends_at: '2026-02-01' });
+  assert.equal(price(l, { promos: [p] }).total, 1000);
+  assert.equal(price(l, { promos: [p], code: 'new', loyaltyPercent: 5 }).total, 800);
+  assert.equal(price(l, { promos: [p], code: 'new', now: '2026-03-01', loyaltyPercent: 5 }).total, 950);
+});
+
+test('receipt discount is spread exactly', () => {
+  const r = price([{ product_id: 'a', qty: 1, price: 333 }, { product_id: 'b', qty: 1, price: 333 }, { product_id: 'c', qty: 1, price: 334 }], { cartManual: { type: 'amount', value: 100 } });
+  assert.equal(r.total, 900);
+  assert.equal(r.lines.reduce((s, l) => s + l.total, 0), 900);
+});
+
+test('sale moves stock and cash; repeat submit does nothing; bad payment changes nothing', () => {
+  const t = shop(); const p = t.add('Shirt', 1000, 600, 5);
+  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 2 }] }, 1999), /does not match/);
+  assert.equal(t.st(p), 5);
+  const a = t.sell({ client_ref: 'same', lines: [{ product_id: p, qty: 2 }] }, 2000);
+  assert.equal(t.sell({ client_ref: 'same', lines: [{ product_id: p, qty: 2 }] }, 2000).id, a.id);
+  assert.equal(t.st(p), 3);
+  assert.equal(t.drawer(), 2100);
+  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 4 }] }, 4000), /Not enough stock/);
+  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 2 }, { product_id: p, qty: 2 }] }, 4000), /Not enough stock/);
+  assert.equal(t.st(p), 3);
+});
+
+test('returning in pieces gives back exactly what was paid', () => {
+  const t = shop(); const p = t.add('Sock', 333, 100, 3);
+  const o = t.sell({ lines: [{ product_id: p, qty: 3, manual: { type: 'amount', value: 100 } }] }, 899);
+  const it = t.items(o.id)[0].id; let back = 0;
+  for (let i = 0; i < 3; i++) {
+    const returns = [{ item_id: it, qty: 1 }];
+    const due = c.quoteSale(t.db, t.u, { client_ref: 'q', cashbox_id: t.box, lines: [], payments: [], returns }).due;
+    back += due; t.sell({ returns }, due);
+  }
+  assert.equal(back, -899); assert.equal(t.st(p), 3);
+  assert.throws(() => t.sell({ returns: [{ item_id: it, qty: 1 }] }, -299), /more than was sold/);
+});
+
+test('exchange, and returning an item that came from an exchange', () => {
+  const t = shop(); const a = t.add('A', 1000, 500, 1), b = t.add('B', 1500, 700, 1);
+  const o = t.sell({ lines: [{ product_id: a, qty: 1 }] }, 1000);
+  const x = t.sell({ lines: [{ product_id: b, qty: 1 }], returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, 500);
+  assert.equal(t.db.get('SELECT type FROM orders WHERE id=?', x.id)!.type, 'EXCHANGE');
+  t.sell({ returns: [{ item_id: t.items(x.id).find((i) => i.kind === 'sale')!.id, qty: 1 }] }, -1500);
+  assert.equal(t.drawer(), 100);
+  assert.deepEqual([t.st(a), t.st(b)], [1, 1]);
+});
+
+test('cashback is earned, spent and reversed', () => {
+  const t = shop(); const p = t.add('P', 10000, 1, 9);
+  const cu = c.saveCustomer(t.db, t.u, { name: 'C', phone: '+998 90 111' });
+  const bal = () => t.db.get('SELECT cashback b FROM customers WHERE id=?', cu)!.b;
+  t.sell({ customer_id: cu, lines: [{ product_id: p, qty: 1 }] }, 10000); assert.equal(bal(), 100);
+  const o = t.sell({ customer_id: cu, cashback: 100, lines: [{ product_id: p, qty: 1 }] }, 9900); assert.equal(bal(), 99);
+  t.sell({ returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, -9900); assert.equal(bal(), 100);
+  assert.throws(() => t.sell({ customer_id: cu, cashback: 101, lines: [{ product_id: p, qty: 1 }] }, 9899), /cashback/);
+});
+
+test('debt: credit sale, repayment, and a return clears the debt first', () => {
+  const t = shop(); const p = t.add('P', 1000, 1, 5); const cu = c.saveCustomer(t.db, t.u, { name: 'C' });
+  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 1 }], debt: { amount: 1000 } }), /customer/);
+  const o = t.sell({ customer_id: cu, lines: [{ product_id: p, qty: 2 }], debt: { amount: 1500 } }, 500);
+  const d = t.db.get('SELECT * FROM debts')!;
+  const pay = (amount: number) => c.repayDebt(t.db, t.u, { debt_id: d.id, cashbox_id: t.box, payment_type_id: t.cash, amount });
+  pay(700); assert.throws(() => pay(801), /800/);
+  t.sell({ returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, -200);
+  assert.equal(c.debtLeft(t.db.get('SELECT * FROM debts')!), 0);
+});
+
+test('gift card is not revenue until spent, and cannot be overspent', () => {
+  const t = shop(); const p = t.add('P', 1000, 1, 5);
+  t.db.insert('gift_cards', { id: 'g', code: 'G1', amount: 1500, balance: 1500, created_at: 'x' });
+  const use = (amount: number, cash?: number) => t.sell({ lines: [{ product_id: p, qty: 1 }], gift: { code: 'g1', amount } }, cash);
+  assert.throws(() => use(1000), /not active/);
+  c.sellGiftCard(t.db, t.u, { code: 'G1', cashbox_id: t.box, payment_type_id: t.cash });
+  assert.equal(t.db.all('SELECT * FROM orders').length, 0);
+  use(1000); assert.throws(() => use(600, 400), /only 500/); use(500, 500);
+  assert.equal(t.db.get('SELECT status s FROM gift_cards')!.s, 'used');
+});
+
+test('transfer: goods leave on send, shortages come back, cancel restores', () => {
+  const t = shop(); const p = t.add('P', 10, 5, 10); const b = c.createShop(t.db, { name: 'B' });
+  const mk = () => c.saveDocument(t.db, t.u, { type: 'transfer', shop_id: t.s, to_shop_id: b, items: [{ product_id: p, qty: 4 }] });
+  const d = mk(); assert.throws(() => c.advanceDocument(t.db, t.u, d, 'finish'), /Send/);
+  c.advanceDocument(t.db, t.u, d, 'send'); assert.deepEqual([t.st(p), t.st(p, b)], [6, 0]);
+  c.advanceDocument(t.db, t.u, d, 'finish', { [p]: 3 }); assert.deepEqual([t.st(p), t.st(p, b)], [7, 3]);
+  assert.throws(() => c.advanceDocument(t.db, t.u, d, 'finish'), /Send/);
+  const e = mk(); c.advanceDocument(t.db, t.u, e, 'send'); c.advanceDocument(t.db, t.u, e, 'cancel'); assert.equal(t.st(p), 7);
+});
+
+test('stocktaking keeps sales made during the count; full count zeroes the rest', () => {
+  const t = shop(); const a = t.add('A', 10, 5, 10), b = t.add('B', 10, 5, 4);
+  const count = { full_count: 1, items: [{ product_id: a, fact_qty: 9 }] };
+  const d = c.saveDocument(t.db, t.u, { type: 'stocktaking', shop_id: t.s, ...count });
+  t.sell({ lines: [{ product_id: a, qty: 2 }] }, 20);
+  c.saveDocument(t.db, t.u, { id: d, ...count });
+  c.advanceDocument(t.db, t.u, d, 'finish');
+  assert.deepEqual([t.st(a), t.st(b)], [7, 0]);
+});
+
+test('order, supplier balance, average cost, write-off, repricing', () => {
+  const t = shop(); const p = t.add('P', 100, 50, 10); const s = c.byName(t.db, 'suppliers', 'S')!;
+  const d = c.saveDocument(t.db, t.u, { type: 'order', shop_id: t.s, supplier_id: s, items: [{ product_id: p, qty: 12, supply: 80 }] });
+  c.advanceDocument(t.db, t.u, d, 'send'); assert.equal(t.st(p), 10);
+  c.advanceDocument(t.db, t.u, d, 'finish', { [p]: 10 });
+  assert.equal(t.db.get('SELECT supply s FROM prices')!.s, 65);
+  c.moneyOperation(t.db, t.u, { kind: 'supplier_pay', cashbox_id: t.box, payment_type_id: t.cash, supplier_id: s, amount: 300 });
+  assert.deepEqual(c.supplierBalance(t.db, s), { received: 800, paid: 300, owed: 500 });
+  const run = (type: string, item: any) => c.advanceDocument(t.db, t.u, c.saveDocument(t.db, t.u, { type, reason: 'x', shop_id: t.s, items: [{ product_id: p, ...item }] }), 'finish');
+  run('writeoff', { qty: 5 }); assert.equal(t.st(p), 15);
+  assert.throws(() => run('writeoff', { qty: 16 }), /Not enough/);
+  run('repricing', { retail: 140 }); assert.equal(t.db.get('SELECT retail r FROM prices')!.r, 140);
+});
+
+test('held receipt reserves stock for its owner', () => {
+  const t = shop(); const p = t.add('P', 10, 5, 3);
+  const h = c.holdCart(t.db, t.u, { shop_id: t.s, cart: { lines: [{ product_id: p, qty: 2 }] } });
+  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 2 }] }, 20), /available 1/);
+  t.sell({ held_id: h, lines: [{ product_id: p, qty: 2 }] }, 20); assert.equal(t.st(p), 1);
+});
+
+test('bundle sells its parts; variations; offline sale keeps the money taken', () => {
+  const t = shop(); const p = t.add('P', 1000, 400, 5);
+  const b = c.saveProduct(t.db, t.u, { name: 'Set', type: 'bundle', retail: 1800, parts: [{ product_id: p, qty: 2 }] });
+  const o = t.sell({ lines: [{ product_id: b, qty: 1 }] }, 1800);
+  assert.equal(t.st(p), 3); assert.equal(t.items(o.id)[0].supply_sum, 800);
+  c.saveProduct(t.db, t.u, { name: 'Tee', is_variative: 1, retail: 50, variations: [{ attributes: { Size: 'M' } }, { attributes: { Size: 'L' } }] });
+  assert.equal(t.db.get("SELECT COUNT(*) n FROM products WHERE name IN('Tee / M','Tee / L') AND barcode<>''")!.n, 2);
+  const off = t.sell({ lines: [{ product_id: p, qty: 4, price: 900 }], offline: { at: new Date().toISOString() } }, 3500);
+  assert.equal(t.db.get('SELECT total FROM orders WHERE id=?', off.id)!.total, 3500);
+  assert.equal(t.items(off.id)[0].total, 3500); assert.equal(t.st(p), -1);
+});
+
+test('file import is all or nothing', () => {
+  const t = shop();
+  assert.throws(() => c.importProducts(t.db, t.u, [{ name: 'A', retail: '10', qty: '2' }, { name: '', retail: '5' }], t.s), /Row 3/);
+  assert.equal(t.db.get('SELECT COUNT(*) n FROM products')!.n, 0);
+  assert.deepEqual(c.importProducts(t.db, t.u, [{ name: 'A', retail: '10', qty: '2', category: 'Shoes' }], t.s), { created: 1, existing: 0, stocked: 1 });
+});
+
+test('permissions and shop access are enforced; shift close reports the difference', () => {
+  const t = shop(); const p = t.add('P', 100, 5, 5);
+  const cashier: c.User = { ...t.u, is_owner: false, permissions: ['sales.sell', 'shift.manage'], shop_ids: ['other'] };
+  const d = { client_ref: 'z', cashbox_id: t.box, lines: [{ product_id: p, qty: 1, manual: { type: 'percent', value: 50 } }], payments: [{ payment_type_id: t.cash, amount: 50 }] } as c.SaleIn;
+  assert.throws(() => c.createSale(t.db, cashier, d), /no access/);
+  assert.throws(() => c.createSale(t.db, { ...cashier, shop_ids: [] }, d), /permission/);
+  assert.equal(c.endShift(t.db, t.u, { cashbox_id: t.box, counted: 90 }).difference, -10);
+  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 1 }] }, 100), /Open a shift/);
+});
+
+test('one payment settles several debts, the earliest due date first', () => {
+  const x = shop(), p = x.add('Coat', 1000, 400, 10), who = c.saveCustomer(x.db, x.u, { name: 'Ann' });
+  const owe = (due_date: string | null) => x.sell({ customer_id: who, lines: [{ product_id: p, qty: 1 }], debt: { amount: 1000, due_date } });
+  owe(null); owe('2030-02-01'); owe('2030-01-01');
+  const pay = (amount: number) => c.repayAll(x.db, x.u, { customer_id: who, cashbox_id: x.box, payment_type_id: x.cash, amount });
+  assert.throws(() => pay(3001), /Only 3000/);
+  pay(1500);
+  assert.deepEqual(x.db.all('SELECT due_date, paid FROM debts ORDER BY due_date IS NULL, due_date').map((d) => [d.due_date, d.paid]), [['2030-01-01', 1000], ['2030-02-01', 500], [null, 0]]);
+  assert.equal(x.drawer(), 1600);
+});
+test('product photos: only photos, main one first, shown on every size', () => {
+  const x = shop(), jpg = (n: number) => Buffer.from([0xff, 0xd8, 0xff, n]).toString('base64');
+  const p = c.saveProduct(x.db, x.u, { name: 'Shirt', retail: 10 });
+  assert.throws(() => c.addPhoto(x.db, x.u, p, { full: Buffer.from('<svg>').toString('base64'), thumb: jpg(1) }), /not a photo/);
+  const one = c.addPhoto(x.db, x.u, p, { full: jpg(1), thumb: jpg(1) }), two = c.addPhoto(x.db, x.u, p, { full: jpg(2), thumb: jpg(2) });
+  c.mainPhoto(x.db, x.u, two);
+  assert.deepEqual(x.db.all('SELECT id FROM photos ORDER BY sort').map((r) => r.id), [two, one]);
+  const cashier: c.User = { ...x.u, is_owner: false, permissions: ['products.view'] };
+  assert.throws(() => c.addPhoto(x.db, cashier, p, { full: jpg(3), thumb: jpg(3) }), /permission/);
+});
