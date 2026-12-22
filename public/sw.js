@@ -1,5 +1,5 @@
 // Keeps the interface on the device, so the till opens without a connection. Data never goes through here.
-const CACHE = 'shell-v1';
+const CACHE = 'shell-v3';
 async function fill() {
   const cache = await caches.open(CACHE), res = await fetch('/', { cache: 'no-store' });
   if (!res.ok) throw new Error('shell');
@@ -10,7 +10,7 @@ async function fill() {
   for (const r of await cache.keys()) { const p = new URL(r.url).pathname; if (p !== '/' && !files.has(p)) await cache.delete(r); }
 }
 self.addEventListener('install', (e) => e.waitUntil(fill().then(() => self.skipWaiting())));
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;

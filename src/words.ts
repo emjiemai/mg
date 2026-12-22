@@ -721,18 +721,18 @@ It must contain prices with VAT|В нём должны быть цены с НД
 VAT group|Группа НДС|QQS guruhi
 VAT is not set. Enter the rate in Settings, Company.|НДС не задан. Укажите ставку в «Настройки», «Компания».|QQS belgilanmagan. Stavkani Sozlamalar, Kompaniya bo‘limida kiriting.
 Connection|Подключение|Ulanish
-Signs in to SAP and checks that it has every field MG uses.|Входит в SAP и проверяет, что там есть все поля, которые использует MG.|SAPga kiradi va MG ishlatadigan barcha maydonlar borligini tekshiradi.
+Signs in to SAP and checks that it has every field EMG pos uses.|Входит в SAP и проверяет, что там есть все поля, которые использует EMG pos.|SAPga kiradi va EMG pos ishlatadigan barcha maydonlar borligini tekshiradi.
 Check the connection|Проверить подключение|Ulanishni tekshirish
 SAP does not have these fields|В SAP нет этих полей|SAPda bu maydonlar yo‘q
 The connection works|Подключение работает|Ulanish ishlayapti
 Products from SAP|Товары из SAP|SAPdagi tovarlar
-Loads names and prices from SAP. Products are matched by item code, then by barcode. Names and prices in MG are replaced in all shops.|Загружает названия и цены из SAP. Товары сопоставляются по коду, затем по штрихкоду. Названия и цены в MG заменяются во всех магазинах.|SAPdan nom va narxlarni yuklaydi. Tovarlar kod, keyin shtrix-kod bo‘yicha topiladi. MGdagi nom va narxlar barcha do‘konlarda almashtiriladi.
+Loads names and prices from SAP. Products are matched by item code, then by barcode. Names and prices in EMG pos are replaced in all shops.|Загружает названия и цены из SAP. Товары сопоставляются по коду, затем по штрихкоду. Названия и цены в EMG pos заменяются во всех магазинах.|SAPdan nom va narxlarni yuklaydi. Tovarlar kod, keyin shtrix-kod bo‘yicha topiladi. EMG posdagi nom va narxlar barcha do‘konlarda almashtiriladi.
 Load products|Загрузить товары|Tovarlarni yuklash
 Matched by barcode|Найдено по штрихкоду|Shtrix-kod bo‘yicha topildi
 Prices changed|Изменено цен|O‘zgargan narxlar
 Left out: no price or switched off|Пропущено: нет цены или отключены|O‘tkazib yuborildi: narxi yo‘q yoki o‘chirilgan
 Compare stock|Сравнить остатки|Qoldiqni solishtirish
-Shows products whose quantity in MG and in SAP is different. Nothing is changed.|Показывает товары, у которых количество в MG и SAP различается. Ничего не меняется.|MG va SAPdagi miqdori farq qiladigan tovarlarni ko‘rsatadi. Hech narsa o‘zgarmaydi.
+Shows products whose quantity in EMG pos and in SAP is different. Nothing is changed.|Показывает товары, у которых количество в EMG pos и SAP различается. Ничего не меняется.|EMG pos va SAPdagi miqdori farq qiladigan tovarlarni ko‘rsatadi. Hech narsa o‘zgarmaydi.
 Compare|Сравнить|Solishtirish
 Records not in SAP yet|Записей ещё нет в SAP|Hali SAPga bormagan yozuvlar
 They can explain a part of the differences.|Они могут объяснить часть разницы.|Ular farqning bir qismini tushuntirishi mumkin.

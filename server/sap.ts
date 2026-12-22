@@ -1,4 +1,4 @@
-// Sends what employees record in MG to SAP Business One (Service Layer) and brings products and prices back.
+// Sends what employees record in EMG pos to SAP Business One (Service Layer) and brings products and prices back.
 // core.ts puts work in sap_queue inside the same transaction as the sale, so nothing is lost while SAP is away.
 import { AppError, now, type Db, type Row } from './db.ts';
 import { localDay } from './reports.ts';
@@ -74,7 +74,7 @@ async function message(r: Response): Promise<string> {
   try { const e = JSON.parse(text).error, m = e.message?.value ?? e.message; return `${m}${e.code ? ` (${e.code})` : ''}`; } catch { return `HTTP ${r.status}`; }
 }
 
-/** Everything MG relies on, checked against the field list of the real SAP server. */
+/** Everything EMG pos relies on, checked against the field list of the real SAP server. */
 const FIELDS: Record<string, string[]> = {
   Document: ['CardCode', 'DocDate', 'DocDueDate', 'TaxDate', 'NumAtCard', 'Comments', 'DocumentLines', 'DocEntry', 'DocNum', 'DocTotal'],
   DocumentLine: ['ItemCode', 'Quantity', 'WarehouseCode', 'PriceAfterVAT', 'UnitPrice', 'VatGroup', 'AccountCode'],
@@ -97,7 +97,7 @@ export function missingFields(xml: string): string[] {
   return out;
 }
 
-/* ───────── Turning MG records into SAP documents ───────── */
+/* ───────── Turning EMG pos records into SAP documents ───────── */
 
 const quoted = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const code = (v: unknown, what: string, name: string): string => { const s = String(v ?? '').trim(); if (!s) throw new AppError(`No SAP code for ${what}: ${name}`); return s; };
@@ -179,7 +179,7 @@ class Job {
     // Everything above fails before SAP has got anything, so a missing code never leaves half a sale there.
     const card = o.customer_id && (owes(id) || owes(o.parent_id)) ? await this.customer(o.customer_id) : this.walkin(shop);
     const due = db.get('SELECT due_date FROM debts WHERE order_id=?', id)?.due_date;
-    const head = { CardCode: card, DocDate: date, TaxDate: date, DocDueDate: due && due > date ? due : date, Comments: `MG #${o.number}` };
+    const head = { CardCode: card, DocDate: date, TaxDate: date, DocDueDate: due && due > date ? due : date, Comments: `EMG pos #${o.number}` };
     for (const [step, entity, rows, total, list, kind, payEntity] of [
       ['INV', 'Invoices', soldLines, soldSum, paid, 'it_Invoice', 'IncomingPayments'], ['CRN', 'CreditNotes', backLines, backSum, refunds, 'it_CredItnote', 'VendorPayments'],
     ] as [string, string, Row[], number, Settle[], string, string][]) {
@@ -233,7 +233,7 @@ class Job {
     if (d.supplier_id && ['import', 'order', 'order_return'].includes(d.type)) {
       const s = this.db.get('SELECT * FROM suppliers WHERE id=?', d.supplier_id)!, card = code(s.sap_code, 'supplier', s.name), back = d.type === 'order_return';
       const lines = items.filter((i) => got(i) > 0).map((i) => ({ ItemCode: this.item(i.product_id), Quantity: got(i), WarehouseCode: shop.whs, PriceAfterVAT: i.supply }));
-      if (lines.length) await this.make(back ? 'PR' : 'GR', DOC(back ? 'PurchaseReturns' : 'PurchaseDeliveryNotes'), { CardCode: card, DocDate: date, DocDueDate: date, TaxDate: date, Comments: `MG #${d.number}`, DocumentLines: lines });
+      if (lines.length) await this.make(back ? 'PR' : 'GR', DOC(back ? 'PurchaseReturns' : 'PurchaseDeliveryNotes'), { CardCode: card, DocDate: date, DocDueDate: date, TaxDate: date, Comments: `EMG pos #${d.number}`, DocumentLines: lines });
       return;
     }
     const change = (i: Row) => (d.type === 'stocktaking' ? Math.round((i.fact_qty - i.qty) * 1000) / 1000 : d.type === 'writeoff' ? -i.qty : got(i));
@@ -313,7 +313,7 @@ export class Sap {
       return { ...r, total: items.length };
     });
   }
-  /** Stock in MG against stock in SAP. Records still in the queue explain part of a difference. */
+  /** Stock in EMG pos against stock in SAP. Records still in the queue explain part of a difference. */
   compare() {
     return this.ask(async (s) => {
       const items = await s.list('Items', { select: 'ItemCode,ItemWarehouseInfoCollection', filter: "InventoryItem eq 'tYES'" }), there = new Map<string, number>();

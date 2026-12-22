@@ -33,7 +33,7 @@ const app = createApp(db, { setupCode: process.env.SETUP_CODE, sap, report });
 setInterval(() => void sap.drain().catch(console.error), 5000).unref();
 for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { try { db.raw.close(); } finally { process.exit(0); } });
 app.use('*', secureHeaders({ xFrameOptions: 'DENY', referrerPolicy: 'same-origin', strictTransportSecurity: online ? 'max-age=15552000' : false }));
-const ready = () => console.log(`MG: http://${hostname === '0.0.0.0' ? 'localhost' : hostname}:${port}  (data: ${file})`);
+const ready = () => console.log(`EMG pos: http://${hostname === '0.0.0.0' ? 'localhost' : hostname}:${port}  (data: ${file})`);
 
 if (dev) {
   const vite = await (await import('vite')).createServer({ root, server: { middlewareMode: true, hmr: { port: port + 1 } }, appType: 'spa' });

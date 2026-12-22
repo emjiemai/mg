@@ -1,4 +1,4 @@
-# MG
+# EMG pos
 
 A shop system for several shops: till, stock, customers, promotions, money and reports. It works in a browser on a computer or phone, can be installed as an app, and the till keeps selling without a connection. Interface languages: Uzbek, Russian, English.
 
@@ -235,7 +235,7 @@ All settings are environment variables. None is required on your own computer.
 | `RENDER` | set by Render | Online mode: `DB_FILE` and `SETUP_CODE` become required |
 | `SAP_URL` | none | Service Layer address, such as `https://sap.example.com:50000` |
 | `SAP_COMPANY` | none | SAP company database |
-| `SAP_USER`, `SAP_PASSWORD` | none | SAP user for MG |
+| `SAP_USER`, `SAP_PASSWORD` | none | SAP user for EMG pos |
 
 ### Phones and other tills
 
@@ -271,39 +271,39 @@ Every later push to the main branch updates the site. A failing test or build st
 
 ## SAP Business One
 
-MG can send every sale, return, repayment, stock document and money operation to SAP, and load products and prices from it. How each record is booked, and the checklist for a test company: [docs/sap.md](docs/sap.md).
+EMG pos can send every sale, return, repayment, stock document and money operation to SAP, and load products and prices from it. How each record is booked, and the checklist for a test company: [docs/sap.md](docs/sap.md).
 
-It is off until the server has the `SAP_*` settings and an owner switches it on. **Use a test company first**, and a separate SAP user for MG, not a person's. The SAP page is [not in the menu yet](#screens).
+It is off until the server has the `SAP_*` settings and an owner switches it on. **Use a test company first**, and a separate SAP user for EMG pos, not a person's. The SAP page is [not in the menu yet](#screens).
 
 - A record and its place in the queue are saved together, so nothing is lost while SAP is away.
 - The queue is sent every 5 seconds. Without an answer it retries after 15 seconds, then 1, 5, 15 and 60 minutes.
 - Every document carries a unique `MG-…` number, so nothing is booked twice.
-- SAP owns product names and prices. MG owns sales.
+- SAP owns product names and prices. EMG pos owns sales.
 
 ## Connecting SAP through Admin Bot
 
-This is a second route to SAP, run by a separate service (`mgmg-api`) that reads sales and the catalog from MG. Its code and its full list of questions (`42-mg-sap.md`) are not in this repository, so the steps below have not been verified here.
+This is a second route to SAP, run by a separate service (`mgmg-api`) that reads sales and the catalog from EMG pos. Its code and its full list of questions (`42-mg-sap.md`) are not in this repository, so the steps below have not been verified here.
 
-1. In MG, make a role with only **View all sales** and **View catalog**, and a user with that role.
+1. In EMG pos, make a role with only **View all sales** and **View catalog**, and a user with that role.
 2. In Render, on `mgmg-api`, set:
 
    | Setting | Value |
    |---|---|
-   | `MG_SHOP_URL` | Address of this MG system |
+   | `MG_SHOP_URL` | Address of this EMG pos system |
    | `MG_SHOP_LOGIN`, `MG_SHOP_PASSWORD` | The user from step 1 |
    | `MG_SAP_WAREHOUSES` | Shop name and SAP warehouse pairs, such as `Shop A=WH_01;Shop B=WH_02` |
    | `MG_SAP_CARD_CODE` | The SAP customer for walk-in buyers |
-   | `MG_SAP_PRICES_INCLUDE_VAT` | `yes` or `no`. MG treats its prices as including VAT |
+   | `MG_SAP_PRICES_INCLUDE_VAT` | `yes` or `no`. EMG pos treats its prices as including VAT |
 
 3. Type `/mgsap` in Admin Bot.
 
-**Use one route only.** If this one and MG's own [SAP sending](#sap-business-one) are both on, the same sale can be booked twice.
+**Use one route only.** If this one and EMG pos's own [SAP sending](#sap-business-one) are both on, the same sale can be booked twice.
 
 ### Open questions for accounting
 
-1. **Fiscal receipts:** MG's receipts are not fiscal (no online cash register). Where is the fiscal receipt made? This is the biggest tax question.
+1. **Fiscal receipts:** EMG pos's receipts are not fiscal (no online cash register). Where is the fiscal receipt made? This is the biggest tax question.
 2. Which SAP documents: one invoice per receipt, or one per shop per day? Does each SAP document create an e-invoice or cost a fee?
-3. Are MG prices with VAT or without? Which SAP tax group?
+3. Are EMG pos prices with VAT or without? Which SAP tax group?
 4. Which SAP customer for walk-in buyers, and for named customers?
 5. Payments (cash, Uzcard, Humo, Click, Payme): enter them in SAP, or only in 1C? What about credit sales, gift cards and cashback?
 6. How are returns entered, and who approves them?
@@ -443,6 +443,6 @@ Not built, because they need an outside account, contract or device:
 
 Also not there: editing a finished sale, limiting which devices may sign in, birthday greetings, partner vouchers, selling by amount without a catalogue, prices in other currencies, wholesale prices, native mobile or desktop apps.
 
-SAP limits: serial and batch numbers are not supported, repricing in MG is not sent to SAP, and records made while SAP was off are never sent.
+SAP limits: serial and batch numbers are not supported, repricing in EMG pos is not sent to SAP, and records made while SAP was off are never sent.
 
 Lists on screen are capped: 1000 receipts in All sales, 500 warehouse documents of each kind.

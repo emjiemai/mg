@@ -53,7 +53,7 @@ function Auth({ ready, code, onDone }: { ready: boolean; code?: boolean; onDone:
   const f = (k: string, label: string, p: any = {}) => <Field label={t(label)} hint={p.hint}><Text required value={d[k]} onChange={(v) => setD({ ...d, [k]: v })} {...p} /></Field>;
   return (
     <main className="auth">
-      <div className="auth-top"><span className="brand"><Mark />MG</span><LangPick /></div>
+      <div className="auth-top"><span className="brand"><Mark />EMG pos</span><LangPick /></div>
       <form onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(''); try { await post(ready ? '/login' : '/setup', d); onDone(); } catch (x) { setErr((x as Error).message); setBusy(false); } }}>
         <h1>{t(ready ? 'Sign in' : 'Set up your shop')}</h1>
         {!ready && <><p>{t('This creates the owner account. You can add shops and employees later.')}</p>{code && f('code', 'Setup code', { autoComplete: 'off', hint: t('The SETUP_CODE value from the server settings') })}{f('company', 'Company name')}{f('shop', 'First shop')}{f('name', 'Your name', { autoComplete: 'name' })}</>}
@@ -120,7 +120,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
     <Ctx.Provider value={app}>
       <div className={`shell${mini ? ' mini' : ''}${id ? ' focus' : ''}`}>
         <aside>
-          <div className="side-head"><div className="brand"><Mark /><b>MG</b></div>
+          <div className="side-head"><div className="brand"><Mark /><b>EMG pos</b></div>
             <button className="side-toggle" onClick={fold} aria-label={t('Main menu')} aria-expanded={!mini}>{mini ? <ChevronsRight size={20} aria-hidden /> : <ChevronsLeft size={20} aria-hidden />}</button></div>
           {boot.shops.length > 1 && <Select className="shop" aria-label={t('Shop')} value={shop} options={boot.shops} onChange={app.setShop} />}
           <nav aria-label={t('Main menu')}>{sub

@@ -117,7 +117,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     try { db.run('VACUUM INTO ?', file); } catch (e) { drop(); throw e; }
     db.audit(me(c).id, 'backup');
     const stream = createReadStream(file).on('close', drop);
-    return c.body(Readable.toWeb(stream) as ReadableStream, 200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file).size), 'Content-Disposition': `attachment; filename="mg-${localDay()}.db"` });
+    return c.body(Readable.toWeb(stream) as ReadableStream, 200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file).size), 'Content-Disposition': `attachment; filename="emg-pos-${localDay()}.db"` });
   });
 
   /* ── Reference data every screen needs ── */

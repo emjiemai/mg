@@ -5,8 +5,8 @@ import { RU, UZ, translate } from '../src/words.ts';
 import { NAMED } from '../src/i18n.ts';
 import { ALL_PERMISSIONS, PERMISSIONS } from '../shared/permissions.ts';
 
-// Values that are compared or sent, never shown.
-const SKIP = new Set(['RECEIPT_SUM', 'Table', 'bundle', 'cancel', 'cashback', 'failed', 'transfer', 'retail', 'supply', 'order', 'categories', 'scanned', 'draft', 'sent', 'finished', 'repricing', '1']);
+// Values that are compared or sent, never shown, and the product name, which is the same in every language.
+const SKIP = new Set(['RECEIPT_SUM', 'Table', 'bundle', 'cancel', 'cashback', 'failed', 'transfer', 'retail', 'supply', 'order', 'categories', 'scanned', 'draft', 'sent', 'finished', 'repricing', '1', 'EMG pos']);
 const read = (dir: string, end: string) => readdirSync(dir).filter((f) => f.endsWith(end) && f !== 'words.ts').map((f) => readFileSync(`${dir}/${f}`, 'utf8')).join('\n');
 test('every text on screen has a Russian and an Uzbek translation', () => {
   const keys = new Set<string>([...NAMED, ...Object.keys(PERMISSIONS), ...Object.values(PERMISSIONS).flatMap((g) => Object.values(g) as string[])]);
