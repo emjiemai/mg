@@ -43,6 +43,10 @@ export function Pos() {
     lines: lines.map((l) => ({ product_id: l.product_id, qty: Number(l.qty), seller_id: l.seller_id || boot.user.id, manual: l.manual ?? null })), returns: cart.returns?.items.map(({ item_id, qty }) => ({ item_id, qty })) ?? [],
   });
   const badQty = lines.some((l) => !(Number(l.qty) > 0));
+  // More than the shop has cannot be sold, with or without a connection. A held receipt has its goods reserved, and an exchange first puts goods back, so those are left to the server.
+  const short = cart.held_id || cart.returns ? [] : lines.map((l) => by.get(l.product_id)!).filter((p, i) => { const left = stocked(p); return left !== null && Number(lines[i]!.qty) > left; }), shortKey = short.map((p) => p.id).join();
+  // Goods may have arrived since the list was loaded, so it is loaded again before the cashier is turned away.
+  useEffect(() => { if (shortKey && online) void refresh(); }, [shortKey]);
   // The server has the last word on what is due.
   useEffect(() => {
     if (!till || badQty || (!lines.length && !cart.returns) || !online) { setQuote(null); setQuoteErr(''); return; }
@@ -72,7 +76,7 @@ export function Pos() {
   if (!till) return <Empty>{t('This shop has no till. Add one in Settings.')}</Empty>;
 
   const count = q3(lines.reduce((s, l) => s + (Number(l.qty) || 0), 0));
-  const canPay = (lines.length > 0 || !!cart.returns) && !badQty && !quoteErr && due !== null && (!online || !!quote);
+  const canPay = (lines.length > 0 || !!cart.returns) && !badQty && !short.length && !quoteErr && due !== null && (!online || !!quote);
   const holding = lines.length > 0 && !cart.returns;
   const pick = (p: Any) => { add(p); setQ(''); box.current?.focus(); };
   const rebateType = cart.manual?.type ?? 'percent';
@@ -124,6 +128,7 @@ export function Pos() {
         <div className="totals-box">
           <dl><div><dt>{t('Subtotal')}</dt><dd>{num(local.subtotal)} UZS</dd></div><div><dt>{t('Discount')}</dt><dd>{num(local.discount)} UZS</dd></div>
             {!!quote && quote.returned > 0 && <div><dt>{t('Returned goods')}</dt><dd>−{num(quote.returned)}</dd></div>}{!!quote && quote.returned_cashback > 0 && <div><dt>{t('Back to cashback')}</dt><dd>{num(quote.returned_cashback)}</dd></div>}{!!quote && quote.returned_debt > 0 && <div><dt>{t('Taken off the debt')}</dt><dd>{num(quote.returned_debt)}</dd></div>}</dl>
+          {short.map((p) => <p className="error" role="alert" key={p.id}>{t(`Not enough stock: ${p.name} (available ${Math.max(0, stocked(p)!)})`)}</p>)}
           {quoteErr && <p className="error" role="alert">{t(quoteErr)}</p>}
           <button className="btn primary pay" disabled={!canPay} onClick={() => setDlg('pay')}><span>{t(due !== null && due < 0 ? 'Give back' : 'Pay')} <kbd>L</kbd></span><b>{due === null ? '…' : num(Math.abs(due))} UZS</b></button>
           <button className="btn hold" disabled={!holding || !online} onClick={() => setDlg('hold')}><Pause size={16} aria-hidden />{t('Hold')} <kbd>O</kbd></button>
@@ -207,7 +212,7 @@ const payIcon = (p: Any) => (p.is_cash ? Banknote : /click|payme|uzum|apelsin|qr
  * type a part of it, tap a second way, and the rest goes there.
  */
 function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { due: number; cart: Cart; quote: Any | null; shopName: string; items: Any[]; onPay: (p: Any) => Promise<{ id: string | null; number: number | null }>; onHold?: () => void; onClose: () => void }) {
-  const { boot, can, toast, online } = useApp(), types = boot.payment_types.filter((p: Any) => p.active), refund = due < 0, total = Math.abs(due);
+  const { boot, can, toast, done, online } = useApp(), types = boot.payment_types.filter((p: Any) => p.active), refund = due < 0, total = Math.abs(due);
   const [amt, setAmt] = useState<Record<string, number | ''>>({}), [cashback, setCashback] = useState<number | ''>(''), [gift, setGift] = useState<Any | null>(null), [code, setCode] = useState(''), [dueDate, setDueDate] = useState(''), [print, setPrint] = useState(localStorage.getItem('print') !== '0');
   // The way that was given "the rest" keeps following it until its own sum is typed.
   const [auto, setAuto] = useState('');
@@ -239,9 +244,10 @@ function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { du
   const submit = () => act(async () => {
     const payments = chosen.filter((k) => k !== 'debt').map((id) => ({ payment_type_id: id, amount: (value(id) - (id === cashId ? change : 0)) * (refund ? -1 : 1) })).filter((p) => p.amount);
     const r = await onPay({ payments, cashback: cashback || 0, gift: gift?.use ? { code: gift.code, amount: gift.use } : null, debt: credit ? { amount: credit, due_date: dueDate || null } : null });
-    toast(r.number ? `${t('Receipt')} #${r.number}${change ? ` · ${t('Change')}: ${num(change)}` : ''}` : `${t('Sale saved on this device')}${change ? ` · ${t('Change')}: ${num(change)}` : ''}`);
-    if (print && r.id) void get(`/sales/${r.id}`).then((o) => printReceipt(o, boot)).catch(() => toast(t('The receipt could not be printed'), true));
-  });
+    done(t(!r.number ? 'Sale saved on this device' : refund ? 'Refund recorded' : 'Payment received'), [r.number && t('The operation was successful'), r.number && `${t('Receipt')} #${r.number}`, change && `${t('Change')}: ${num(change)} UZS`].filter(Boolean).join('\n'));
+    // The print window stops the page, so the success card is let in first.
+    if (print && r.id) void Promise.all([get(`/sales/${r.id}`), new Promise((ok) => setTimeout(ok, 900))]).then(([o]) => printReceipt(o, boot)).catch(() => toast(t('The receipt could not be printed'), true));
+  }, undefined, refund ? 'Recording the refund…' : 'Processing the payment…');
   const full = items.reduce((s, i) => s + Math.round(i.price * i.qty), 0), off = items.reduce((s, i) => s + Math.round(i.price * i.qty) - i.total, 0);
   const row = (k: string, v: number, strong?: boolean) => <p className={strong ? 'strong' : ''} key={k}><span>{k}</span><span>{num(v)} UZS</span></p>;
   return (

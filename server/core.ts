@@ -116,8 +116,11 @@ export function ean13(n: number) {
 export function saveProduct(db: Db, u: User, d: Row): string {
   must(u, 'products.edit');
   need(d.name?.trim(), 'Enter a product name');
+  need(!d.ref || /^[\da-f-]{32,36}$/i.test(d.ref), 'Not found');
   return db.tx(() => {
-    const pid = d.id || id();
+    // Sent again after a lost answer: the product is already there.
+    if (!d.id && d.ref && db.get('SELECT 1 FROM products WHERE id=?', d.ref)) return d.ref;
+    const pid = d.id || d.ref || id();
     const old = d.id ? product(db, d.id) : null;
     const type = old?.type ?? d.type ?? 'product';
     const variative = old ? old.is_variative : d.is_variative ? 1 : 0;

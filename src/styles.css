@@ -104,7 +104,7 @@ dialog.modal { width: min(560px, 100vw); height: 100dvh; max-height: 100dvh; mar
 .hits button:not(.icon) { flex: 1; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 1rem; border: 0; background: none; padding: .6rem .8rem; text-align: left; min-height: 46px; border-radius: 8px; } .hits button:hover { background: var(--soft); } .hits small { display: block; } .hits.static { margin-top: .6rem; }
 .scanner { width: 100%; border-radius: var(--r); background: #000; aspect-ratio: 4/3; object-fit: cover; }
 .perms { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 1rem; } .perms legend { font-weight: 700; padding: 0; margin-bottom: .2rem; }
-.toasts { position: fixed; z-index: 100; left: 50%; bottom: 24px; transform: translateX(-50%); display: grid; gap: .5rem; width: max-content; max-width: calc(100vw - 24px); pointer-events: none; } .toast { background: var(--navy); color: #fff; padding: .7rem 1.1rem; border-radius: var(--r); font-weight: 600; box-shadow: 0 10px 30px rgb(18 27 42 / .3); } .toast.bad { background: var(--bad); }
+.toasts:popover-open { display: grid; } .toasts { position: fixed; z-index: 100; inset: auto auto 24px 50%; margin: 0; padding: 0; border: 0; background: none; overflow: visible; transform: translateX(-50%); gap: .5rem; width: max-content; max-width: calc(100vw - 24px); pointer-events: none; } .toast { background: var(--navy); color: #fff; padding: .7rem 1.1rem; border-radius: var(--r); font-weight: 600; box-shadow: 0 10px 30px rgb(18 27 42 / .3); } .toast.bad { background: var(--bad); }
 
 /* Till */
 .pos { display: grid; grid-template-columns: minmax(0, 1fr) 360px; height: 100dvh; } .shell:has(.pos) > main { height: 100dvh; }

@@ -70,6 +70,14 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
   const [path, setPath] = useState(location.hash.slice(2)), [shop, setShopRaw] = useState(() => { const s = localStorage.getItem('shop'); return boot.shops.some((x: Any) => x.id === s) ? s! : boot.shops[0]?.id; });
   const [toasts, setToasts] = useState<{ id: number; m: string; bad?: boolean }[]>([]), [more, setMore] = useState(false), [waiting, setWaiting] = useState<Queued[]>([]), [mini, setMini] = useState(() => localStorage.getItem('mini') === '1'), [top, setTop] = useState(false), [showWaiting, setShowWaiting] = useState(false), [problem, setProblem] = useState(false), n = useRef(0);
   const can = useCallback((p: string) => boot.user.is_owner || boot.user.permissions.includes(p), [boot]);
+  // An open form is drawn above the whole page. Showing the messages again puts them above the form.
+  const toastBox = useRef<HTMLDivElement>(null);
+  useEffect(() => { const b = toastBox.current; if (!b) return; if (b.matches(':popover-open')) b.hidePopover(); if (toasts.length) b.showPopover(); }, [toasts]);
+  // While something is being saved, nothing behind this can be pressed. The success card lets the cashier go on at once.
+  const waitBox = useRef<HTMLDialogElement>(null), doneBox = useRef<HTMLDivElement>(null), [waitText, setWaitText] = useState(''), [okay, setOkay] = useState<{ id: number; title: string; detail?: string } | null>(null);
+  const wait = useCallback((m: string | null) => { const d = waitBox.current; if (m) setWaitText(m); if (m && d && !d.open) d.showModal(); else if (!m) d?.close(); }, []);
+  const done = useCallback((title: string, detail?: string) => { wait(null); setOkay({ id: Date.now(), title, detail }); }, [wait]);
+  useEffect(() => { const b = doneBox.current; if (!okay || !b) return; b.showPopover(); const id = setTimeout(() => setOkay(null), 2800); return () => { clearTimeout(id); if (b.matches(':popover-open')) b.hidePopover(); }; }, [okay]);
   const toast = useCallback((m: string, bad?: boolean) => { const id = ++n.current; setToasts((x) => [...x.slice(-2), { id, m, bad }]); setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), bad ? 7000 : 3500); }, []);
   const go = useCallback((p: string) => { location.hash = `/${p}`; }, []);
   useEffect(() => { const h = () => { setPath(location.hash.slice(2)); setMore(false); }; addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
@@ -110,7 +118,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
   const id = page && path.startsWith(`${page.path}/`) ? path.slice(page.path.length + 1) : undefined;
   // On a phone the bottom bar holds the three everyday pages; the rest are in the menu.
   const everyday = ([['home', 'Dashboard', House], ['products', 'Catalog', Boxes], ['sales/new', 'New sale', ShoppingCart], ['sales/all', 'All sales', History]] as const).filter(([p]) => subs.some((x) => x.path === p));
-  const app: App = useMemo(() => ({ boot, reload, shop, setShop: (s) => { localStorage.setItem('shop', s); setShopRaw(s); }, can, toast, online, go }), [boot, reload, shop, can, toast, online, go]);
+  const app: App = useMemo(() => ({ boot, reload, shop, setShop: (s) => { localStorage.setItem('shop', s); setShopRaw(s); }, can, toast, wait, done, online, go }), [boot, reload, shop, can, toast, wait, done, online, go]);
   const tab = (x: Sub) => <a key={x.path} href={`#/${x.path}`} aria-current={x === page ? 'page' : undefined} onClick={() => setTop(false)}><span>{t(x.label)}</span>{bell(x.path)}</a>;
   const leave = () => void signOut().catch((e) => toast(t(e.message), true));
   const account = <><div className="who"><b>{boot.user.name}</b><small>{boot.company}</small></div><LangPick /><a className="btn ghost" href="#/account" aria-current={own ? 'page' : undefined}><UserRound size={18} aria-hidden />{t('My account')}</a><button className="btn ghost" onClick={() => { setMore(false); setProblem(true); }}><MessageSquareWarning size={18} aria-hidden />{t('Report to developer')}</button><button className="btn ghost" onClick={leave}><LogOut size={18} aria-hidden />{t('Sign out')}</button></>;
@@ -144,7 +152,9 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
       {showWaiting && <Modal title={t('Sales waiting to be sent')} onClose={() => setShowWaiting(false)}>
         <p>{t('They are saved on this device and are sent automatically when the connection returns.')}</p>
         <ul className="plain">{waiting.map((q) => <li key={q.sale.client_ref}><b>{q.total.toLocaleString('ru-RU')}</b> <small>{new Date(q.sale.offline.at).toLocaleString('ru-RU')}</small>{q.error && <p className="error">{t(q.error)}</p>}{q.user_id !== boot.user.id && <p className="error">{t('Made by another employee, who must sign in to send it.')}</p>}</li>)}</ul></Modal>}
-      <div className="toasts" role="status" aria-live="polite">{toasts.map((x) => <div key={x.id} className={x.bad ? 'toast bad' : 'toast'}>{x.m}</div>)}</div>
+      <dialog className="working" ref={waitBox} aria-labelledby="wait-text" onCancel={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === 'Escape') e.preventDefault(); }}><i className="spinner" aria-hidden /><b id="wait-text">{waitText}</b><span>{t('Please wait. There is no need to press again.')}</span></dialog>
+      <div className="done" ref={doneBox} popover="manual" role="status">{okay && <div key={okay.id}><svg viewBox="0 0 64 64" aria-hidden><circle cx="32" cy="32" r="28" /><path d="M20 33 L29 42 L45 24" /></svg><b>{okay.title}</b>{okay.detail && <span>{okay.detail}</span>}</div>}</div>
+      <div className="toasts" ref={toastBox} popover="manual" role="status" aria-live="polite">{toasts.map((x) => <div key={x.id} className={x.bad ? 'toast bad' : 'toast'}>{x.m}</div>)}</div>
     </Ctx.Provider>
   );
 }

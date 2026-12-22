@@ -291,3 +291,11 @@ test('names in Russian are the same in any letter case', () => {
   c.byName(t.db, 'categories', 'СТИРАЛЬНАЯ МАШИНА');
   assert.equal(t.db.get('SELECT deleted FROM categories WHERE id=?', cat)!.deleted, 0);
 });
+
+test('a new product sent twice with the same reference is created once', () => {
+  const x = shop(), ref = crypto.randomUUID(), send = { name: 'Twice', retail: 10, ref };
+  const a = c.saveProduct(x.db, x.u, send), b = c.saveProduct(x.db, x.u, send);
+  assert.equal(a, b);
+  assert.equal(x.db.all("SELECT id FROM products WHERE name='Twice'").length, 1);
+  assert.throws(() => c.saveProduct(x.db, x.u, { name: 'Bad', ref: 'x' }));
+});

@@ -51,6 +51,14 @@ test('SAP away, a lost answer and an ended session never lose or double a sale',
   await Promise.all([x.send(), x.send()]); allDone(x);
   assert.deepEqual([x.fake.docs.Invoices!.length, x.fake.docs.IncomingPayments!.length, open(x.fake.docs.Invoices!)], [1, 1, [0]]);
 });
+test('paying again and again for one receipt gives SAP one invoice and one payment', async () => {
+  const x = setup(), p = x.add('Shirt', 1000, 'S1'), pay = { client_ref: 'same', lines: [{ product_id: p, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: 1000 }] };
+  const first = x.sell(pay); x.sell(pay); await x.send(); const last = x.sell(pay); await x.send(); allDone(x);
+  assert.equal(last.id, first.id);
+  assert.equal(x.db.get("SELECT COUNT(*) n FROM sap_queue WHERE kind='sale'")!.n, 1);
+  assert.deepEqual([x.fake.docs.Invoices!.length, x.fake.docs.IncomingPayments!.length], [1, 1]);
+  assert.equal(c.stockQty(x.db, p, x.s), 9);
+});
 test('credit sale, repayment and return: SAP is left with the same debt', async () => {
   const x = setup(), p = x.add('Coat', 1000, 'S1'), who = c.saveCustomer(x.db, x.u, { name: 'Ann', phone: '+998901112233' });
   const o = x.sell({ customer_id: who, lines: [{ product_id: p, qty: 3 }], payments: [{ payment_type_id: x.cash, amount: 500 }], debt: { amount: 2500, due_date: '2030-01-01' } });

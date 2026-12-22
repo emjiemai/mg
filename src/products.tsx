@@ -18,10 +18,12 @@ export function Products() {
   const cats = new Map(boot.categories.map((c: Any) => [c.id, c.name])), brands = new Map(boot.brands.map((c: Any) => [c.id, c.name])), suppliers = new Map(boot.suppliers.map((c: Any) => [c.id, c.name]));
   const low = (p: Any) => p.type === 'product' && p.qty > 0 && p.qty <= p.min_stock;
   const kinds: Record<string, (p: Any) => boolean> = { all: () => true, active: (p) => !p.archived, archived: (p) => !!p.archived, low: (p) => !p.archived && low(p), zero: (p) => !p.archived && p.type === 'product' && p.qty <= 0 };
+  const [made, setMade] = useState(''), isMade = (p: Any) => !!made && (p.id === made || p.parent_id === made);
   const rows = useMemo(() => {
-    const w = words(q);
-    return cat.products.filter((p) => !p.is_variative && kinds[show]!(p) && passes(p, filter) && (!w.length || matches(p, w)));
-  }, [cat.products, q, filter, show]);
+    const w = words(q), all = cat.products.filter((p) => !p.is_variative && kinds[show]!(p) && passes(p, filter) && (!w.length || matches(p, w)));
+    // A product just created comes first, or it would be lost on another page of the list.
+    return [...all.filter(isMade), ...all.filter((p) => !isMade(p))];
+  }, [cat.products, q, filter, show, made]);
   // Choosing another shop redraws the page, so the filters are kept outside it.
   kept.open = more;
   const apply = (f: Filter, shopId: string) => { kept.filter = f; setFilter(f); if (shopId !== shop) setShop(shopId); };
@@ -53,7 +55,7 @@ export function Products() {
     {more && <Filters value={filter} units={UNITS} onApply={apply} />}
     {(mass || picked.size > 0) && <BulkBar chosen={picked.size ? chosen : []} onTags={() => setLabels(chosen)} onExcel={excel} onDone={cat.reload} onClose={() => { setMass(false); setPicked(new Set()); }} />}
     {!cat.ready ? <Loading error={cat.error} retry={cat.reload} /> : <Table rows={rows} picked={picked} onPick={setPicked} onDownload={excel} corner={<Menu stay label="" title={t('Table columns')} icon={<Settings size={16} aria-hidden />}>{cols.filter((c) => c.key !== 'name').map((c) => <Check key={c.key} label={c.label} value={!off.includes(c.key)} onChange={(v) => column(c.key, v)} />)}</Menu>} onRow={(p) => setEdit(p)} empty={cat.products.length ? t('Nothing found') : t('There are no products yet. Add one, or import a file.')} cols={cols.filter((c) => !off.includes(c.key))} />}
-    {edit && <ProductForm initial={edit} products={cat.products} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await cat.reload(); }} onChanged={cat.reload} />}
+    {edit && <ProductForm initial={edit} products={cat.products} onClose={() => setEdit(null)} onSaved={async (id) => { if (!edit.id) { setMade(id); setQ(''); setShow('all'); apply({}, shop); } setEdit(null); await cat.reload(); }} onChanged={cat.reload} />}
     {start && <BulkStart products={cat.products.filter((p) => !p.is_variative)} onClose={() => setStart(false)} onSelect={() => { setStart(false); setMass(true); }} onPicked={(ids, missed) => { setStart(false); setMass(true); setPicked(ids); if (missed) toast(`${t('Not found in the catalog')}: ${missed}`, true); }} />}
     {labels && <Labels products={cat.products} initial={labels} onClose={() => setLabels(null)} />}
   </Page>;

@@ -3,7 +3,7 @@ import { ArrowDownWideNarrow, ChevronLeft, ChevronRight, Download, Image as Imag
 import { t } from './i18n.ts';
 import { ApiError, get, num, post, type Any } from './lib.ts';
 
-export type App = { boot: Any; reload: () => Promise<void>; shop: string; setShop: (s: string) => void; can: (p: string) => boolean; toast: (m: string, bad?: boolean) => void; online: boolean; go: (path: string) => void };
+export type App = { boot: Any; reload: () => Promise<void>; shop: string; setShop: (s: string) => void; can: (p: string) => boolean; toast: (m: string, bad?: boolean) => void; wait: (m: string | null) => void; done: (title: string, detail?: string) => void; online: boolean; go: (path: string) => void };
 export const Ctx = createContext<App>(null as any);
 export const useApp = () => useContext(Ctx);
 
@@ -20,15 +20,15 @@ export function useLoad<T = any>(path: string | null, deps: unknown[] = []) {
   useEffect(() => { void reload(); }, [reload]);
   return { ...state, reload };
 }
-/** Runs an action once at a time and shows its error. */
+/** Runs an action once at a time and shows its error. With `wait`, that text covers the screen until the server answers. */
 export function useAct() {
-  const { toast } = useApp(), [busy, setBusy] = useState(false), lock = useRef(false);
-  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+  const { toast, wait: cover } = useApp(), [busy, setBusy] = useState(false), lock = useRef(false);
+  const act = async (fn: () => Promise<unknown>, ok?: string, wait?: string) => {
     if (lock.current) return false;
-    lock.current = true; setBusy(true);
+    lock.current = true; setBusy(true); if (wait) cover(t(wait));
     try { await fn(); if (ok) toast(t(ok)); return true; }
     catch (e) { toast(t((e as ApiError).message), true); return false; }
-    finally { lock.current = false; setBusy(false); }
+    finally { lock.current = false; setBusy(false); if (wait) cover(null); }
   };
   return { act, busy };
 }

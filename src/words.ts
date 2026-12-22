@@ -380,6 +380,14 @@ Sum|Сумма|Summa
 Supplier|Поставщик|Yetkazib beruvchi
 Suppliers|Поставщики|Yetkazib beruvchilar
 Supply price|Закупочная цена|Kelish narxi
+Please wait. There is no need to press again.|Подождите. Нажимать ещё раз не нужно.|Biroz kuting. Qayta bosish shart emas.
+Processing the payment…|Проводим оплату…|To‘lov amalga oshirilmoqda…
+Recording the refund…|Записываем возврат…|Qaytarish yozilmoqda…
+The operation was successful|Операция прошла успешно|Amaliyot muvaffaqiyatli bajarildi
+Payment received|Оплата принята|To‘lov qabul qilindi
+Refund recorded|Возврат записан|Qaytarish yozildi
+Saving the product…|Сохраняем товар…|Tovar saqlanmoqda…
+Product created|Товар создан|Tovar yaratildi
 Switched off|Выключено|O‘chirilgan
 Switched on|Включено|Yoqilgan
 Tags|Метки|Teglar
@@ -791,7 +799,6 @@ All warehouses|Все склады|Barcha omborlar
 Ordered|Заказано|Buyurtma qilingan
 On the way|В пути|Yo‘lda
 Prices changed|Изменено цен|O‘zgargan narxlar
-Enter the supply price of the opening stock|Укажите закупочную цену начального остатка|Boshlang‘ich qoldiqning kelish narxini kiriting
 To pay|К оплате|To‘lanadi
 Thank you for your purchase!|Спасибо за покупку!|Xaridingiz uchun rahmat!
 Choose how the customer pays|Выберите, как платит покупатель|Mijoz qanday to‘lashini tanlang

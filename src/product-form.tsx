@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleCheck, Circle, ImageUp, Plus, Star, Trash2, X } from 'lucide-react';
 import './screens.css';
 import { t } from './i18n.ts';
-import { dateTime, del, num, post, readPhoto, type Any, type NewPhoto } from './lib.ts';
+import { dateTime, del, num, post, readPhoto, uuid, type Any, type NewPhoto } from './lib.ts';
 import { Check, Field, Loading, Modal, Money, Pager, ProductSearch, Qty, SearchBox, Select, Table, Text, useAct, useApp, useLoad, usePages, words } from './ui.tsx';
 
 export const UNITS = ['pcs', 'kg', 'g', 'm', 'l', 'pack'];
@@ -32,8 +32,8 @@ function Categories({ value, onChange }: { value: string | null; onChange: (id: 
   </div></div>;
 }
 
-export function ProductForm({ initial, products, onClose, onSaved, onChanged }: { initial: Any; products: Any[]; onClose: () => void; onSaved: () => Promise<void>; onChanged: () => Promise<void> }) {
-  const { boot, can, shop, toast } = useApp(), isNew = !initial.id, full = useLoad(isNew ? null : `/products/${initial.id}`), { act, busy } = useAct();
+export function ProductForm({ initial, products, onClose, onSaved, onChanged }: { initial: Any; products: Any[]; onClose: () => void; onSaved: (id: string) => Promise<void>; onChanged: () => Promise<void> }) {
+  const { boot, can, shop, toast, done } = useApp(), [ref] = useState(uuid), isNew = !initial.id, full = useLoad(isNew ? null : `/products/${initial.id}`), { act, busy } = useAct();
   const [d, setD] = useState<Any>({ ...initial, retail: initial.retail ?? '' }), [here, setHere] = useState(false), [part, setPart] = useState('main'), body = useRef<HTMLDivElement>(null);
   const [vary, setVary] = useState(false), [attr, setAttr] = useState([{ name: t('Size'), values: '' }]), [parts, setParts] = useState<Any[] | null>(null), [fresh, setFresh] = useState<NewPhoto[]>([]), [over, setOver] = useState(false), [opening, setOpening] = useState<Record<string, number | ''>>({});
   const set = (x: Any) => setD((o: Any) => ({ ...o, ...x })), edit = can('products.edit'), cost = can('products.cost'), goods = d.type === 'product';
@@ -41,11 +41,9 @@ export function ProductForm({ initial, products, onClose, onSaved, onChanged }: 
   const combos = attr.filter((a) => a.name.trim() && a.values.trim()).reduce<Any[]>((acc, a) => acc.flatMap((x) => [...new Set(a.values.split(',').map((v) => v.trim()).filter(Boolean))].map((v) => ({ ...x, [a.name.trim()]: v }))), [{}]).filter((x) => Object.keys(x).length);
   const stocks = isNew && goods && !vary && can('stock.import');
   const save = () => act(async () => {
-    const send: Any = { ...d, retail: d.retail === '' ? 0 : d.retail, shop_id: here ? shop : undefined };
-    // Later the supply price comes from imports; it is asked only for opening stock, which would otherwise cost nothing.
-    const priced = stocks && cost;
-    if (priced && boot.shops.some((s: Any) => Number(opening[s.id]) > 0) && (d.supply ?? '') === '') throw new Error('Enter the supply price of the opening stock');
-    if (!priced || (d.supply ?? '') === '') delete send.supply;
+    // The same reference on a second try, after a lost answer, finds the product instead of making another.
+    const send: Any = { ...d, ref: isNew ? ref : undefined, retail: d.retail === '' ? 0 : d.retail, shop_id: here ? shop : undefined };
+    delete send.supply; // It comes from imports and is not asked here.
     if (d.type === 'bundle') send.parts = list;
     if (isNew && vary) { send.is_variative = 1; send.barcode = ''; send.variations = combos.map((attributes) => ({ attributes })); }
     const r = await post('/products', send);
@@ -56,8 +54,9 @@ export function ProductForm({ initial, products, onClose, onSaved, onChanged }: 
       try { const doc = await post('/documents', { type: 'import', shop_id: s.id, comment: `${t('Opening stock')}: ${d.name}`, items: [{ product_id: r.id, qty: opening[s.id], retail: send.retail }] }); await post(`/documents/${doc.id}/finish`, {}); }
       catch (e) { toast(`${s.name}: ${t((e as Error).message)}`, true); }
     }
-    await onSaved();
-  }, 'Saved');
+    await onSaved(r.id);
+    done(t(isNew ? 'Product created' : 'Saved'), `${t('The operation was successful')}\n${String(d.name).trim()}`);
+  }, undefined, 'Saving the product…');
   const pick = (files: FileList | null) => act(async () => {
     const list = await Promise.all([...(files ?? [])].map(readPhoto));
     if (isNew) return setFresh((x) => [...x, ...list].slice(0, 10));
@@ -110,7 +109,6 @@ export function ProductForm({ initial, products, onClose, onSaved, onChanged }: 
           {!isNew && boot.all_shops.length > 1 && <div className="checks"><Check label={t('Change the price only in the current shop')} value={here} onChange={setHere} /></div>}
         </div>)}
         {goods && (!isNew || stocks) && section('stock', 'Stock', <>
-          {stocks && cost && <div className="form"><Field label={t('Supply price')}><div className="with-unit"><Qty value={d.supply ?? ''} onChange={(supply) => set({ supply })} /><i>UZS</i></div></Field></div>}
           {stocks && <table className="opening"><thead><tr><th>{t('Shop')}</th><th>{t('Quantity')}</th></tr></thead><tbody>{boot.shops.map((s: Any) => <tr key={s.id}><td>{s.name}</td><td><div className="with-unit"><Qty divisible={!!d.divisible} placeholder="0" aria-label={`${t('Quantity')}: ${s.name}`} value={opening[s.id] ?? ''} onChange={(v) => setOpening({ ...opening, [s.id]: v })} /><i>{t(d.unit)}</i></div></td></tr>)}</tbody></table>}
           <div className="form"><Field label={t('Warn when stock is at or below')}><Qty value={d.min_stock ?? ''} onChange={(min_stock) => set({ min_stock })} /></Field></div>
           {!isNew && (!full.data ? <Loading error={full.error} retry={full.reload} /> : <>

@@ -64,3 +64,15 @@ dialog.modal.drawer { width: calc(100vw - 90px); max-width: calc(100vw - 90px); 
 td small { display: block; }
 .warn { border: 2px solid var(--bad, #b42318); border-radius: 12px; color: var(--bad, #b42318); background: #fef3f2; padding: .7rem .9rem; font-weight: 700; margin: .8rem 0 0; }
 .cashleft { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; border-radius: 18px; background: var(--card); border: 2px solid var(--accent); padding: .9rem 1.2rem; margin-bottom: 1rem; } .cashleft b { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
+
+/* Saving, and the card that says it worked. */
+.working, .done { border: 0; border-radius: 24px; padding: 2rem 2.4rem; min-width: 280px; max-width: calc(100vw - 32px); background: var(--card); color: var(--ink); text-align: center; box-shadow: 0 24px 70px rgb(18 27 42 / .32); }
+.working[open], .done > div { display: grid; justify-items: center; gap: .5rem; } .working::backdrop { background: rgb(18 27 42 / .45); } .working:focus { outline: 0; }
+.working b, .done b { font-size: 1.25rem; } .working span, .done span { color: var(--muted); } .done span { white-space: pre-line; font-size: 1.05rem; font-weight: 600; }
+.done { position: fixed; inset: 0; margin: auto; width: max-content; height: max-content; pointer-events: none; }
+.spinner { width: 52px; height: 52px; margin-bottom: .5rem; border-radius: 50%; border: 5px solid var(--line); border-top-color: var(--accent); animation: turn .8s linear infinite; }
+.done svg { width: 76px; height: 76px; margin-bottom: .3rem; fill: none; stroke: var(--good); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes turn { to { transform: rotate(1turn); } }
+@keyframes draw { from { stroke-dashoffset: 180; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: no-preference) { .done:popover-open { animation: pop-in .22s ease-out; } .done circle, .done path { stroke-dasharray: 180; animation: draw .5s ease-out backwards; } .done path { animation-delay: .25s; } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
