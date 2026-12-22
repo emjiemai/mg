@@ -183,7 +183,7 @@ test('file import is all or nothing', () => {
   const t = shop();
   assert.throws(() => c.importProducts(t.db, t.u, [{ name: 'A', retail: '10', qty: '2' }, { name: '', retail: '5' }], t.s), /Row 3/);
   assert.equal(t.db.get('SELECT COUNT(*) n FROM products')!.n, 0);
-  assert.deepEqual(c.importProducts(t.db, t.u, [{ name: 'A', retail: '10', qty: '2', category: 'Shoes' }], t.s), { created: 1, existing: 0, stocked: 1 });
+  assert.deepEqual(c.importProducts(t.db, t.u, [{ name: 'A', retail: '10', qty: '2', category: 'Shoes' }], t.s), { created: 1, existing: 0, stocked: 1, repriced: 0 });
 });
 
 test('permissions and shop access are enforced; shift close reports the difference', () => {
@@ -193,7 +193,8 @@ test('permissions and shop access are enforced; shift close reports the differen
   assert.throws(() => c.createSale(t.db, cashier, d), /no access/);
   assert.throws(() => c.createSale(t.db, { ...cashier, shop_ids: [] }, d), /permission/);
   assert.equal(c.endShift(t.db, t.u, { cashbox_id: t.box, counted: 90 }).difference, -10);
-  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 1 }] }, 100), /Open a shift/);
+  t.sell({ lines: [{ product_id: p, qty: 1 }] }, 100); // no shift has to be opened by hand
+  assert.ok(c.openShift(t.db, t.box));
 });
 
 test('one payment settles several debts, the earliest due date first', () => {
@@ -215,4 +216,78 @@ test('product photos: only photos, main one first, shown on every size', () => {
   assert.deepEqual(x.db.all('SELECT id FROM photos ORDER BY sort').map((r) => r.id), [two, one]);
   const cashier: c.User = { ...x.u, is_owner: false, permissions: ['products.view'] };
   assert.throws(() => c.addPhoto(x.db, cashier, p, { full: jpg(3), thumb: jpg(3) }), /permission/);
+});
+
+test('file import keeps description and extra fields; no supply price keeps the cost', () => {
+  const t = shop();
+  const row = { name: 'Cup', barcode: '123', retail: '10', qty: '2', supply: '4', description: 'White', traits: { 'ИКПУ': '0690' } };
+  c.importProducts(t.db, t.u, [row], t.s);
+  c.importProducts(t.db, t.u, [{ ...row, supply: '' }], t.s);
+  const p = t.db.get('SELECT * FROM products WHERE barcode=?', '123')!, field = t.db.get('SELECT * FROM characteristics')!;
+  assert.equal(p.description, 'White');
+  assert.equal(field.name, 'ИКПУ');
+  assert.deepEqual(JSON.parse(p.traits), { [field.id]: '0690' });
+  assert.equal(t.db.get('SELECT supply FROM prices WHERE product_id=? AND shop_id=?', p.id, t.s)!.supply, 4);
+});
+
+test('customer documents: only photos and PDFs, at most five, with the right', () => {
+  const t = shop();
+  const who = c.saveCustomer(t.db, t.u, { name: 'A' }), pdf = { name: 'passport.pdf', data: Buffer.from('%PDF-1.4').toString('base64') };
+  const first = c.addCustomerFile(t.db, t.u, who, pdf);
+  assert.equal(t.db.get('SELECT type FROM customer_files WHERE id=?', first)!.type, 'application/pdf');
+  assert.throws(() => c.addCustomerFile(t.db, t.u, who, { name: 'x.pdf', data: Buffer.from('<html>').toString('base64') }), /photo or a PDF/);
+  assert.throws(() => c.addCustomerFile(t.db, { ...t.u, is_owner: false, permissions: ['customers.view'] }, who, pdf), /permission/);
+  for (let i = 0; i < 4; i++) c.addCustomerFile(t.db, t.u, who, pdf);
+  assert.throws(() => c.addCustomerFile(t.db, t.u, who, pdf), /up to 5/);
+  c.removeCustomerFile(t.db, t.u, first);
+  assert.equal(t.db.get('SELECT COUNT(*) n FROM customer_files')!.n, 4);
+});
+
+test('a sale gets no discount that nobody typed', () => {
+  const t = shop(); const p = t.add('P', 1000, 500, 5);
+  t.db.insert('promos', { id: 'auto', name: 'auto', kind: 'PERCENT', config: '{"percent":10}', created_at: '2026-01-01' });
+  t.db.run(`UPDATE loyalty SET kind='discount', tiers='[{"from":0,"percent":5}]'`);
+  const customer_id = c.saveCustomer(t.db, t.u, { name: 'A' });
+  c.createSale(t.db, t.u, { client_ref: 'n', cashbox_id: t.box, customer_id, lines: [{ product_id: p, qty: 1 }], payments: [{ payment_type_id: t.cash, amount: 1000 }] } as c.SaleIn);
+  assert.equal(t.db.get('SELECT total FROM orders')!.total, 1000);
+});
+
+test('a product keeps its "with series" mark', () => {
+  const t = shop(), mark = (id: string) => t.db.get('SELECT series FROM products WHERE id=?', id)!.series;
+  const p = c.saveProduct(t.db, t.u, { name: 'S', retail: 10, series: 1 });
+  c.saveProduct(t.db, t.u, { id: p, name: 'S renamed', retail: 10 });
+  assert.equal(mark(p), 1);
+});
+
+test('a file loaded twice finds its products by SKU, or by name without one', () => {
+  const t = shop(), rows = [{ name: 'Часы', sku: 'W-1', retail: '500', qty: '3' }, { name: 'Ремень', retail: '50', qty: '1' }];
+  assert.equal(c.importProducts(t.db, t.u, rows, t.s, { skus: true }).created, 2);
+  assert.equal(c.importProducts(t.db, t.u, [{ ...rows[0]!, name: 'ЧАСЫ', sku: 'w-1' }, rows[1]!], t.s, { skus: true }).existing, 2);
+  assert.equal(t.db.get('SELECT SUM(qty) q FROM stock')!.q, 8);
+  // Sizes under one SKU are matched by name, and a new size is a new product.
+  const size = (n: string) => ({ name: `Shirt ${n}`, sku: 'SH', retail: '10' });
+  assert.equal(c.importProducts(t.db, t.u, [size('S'), size('M')], t.s).created, 2);
+  assert.deepEqual(c.importProducts(t.db, t.u, [size('S'), size('M'), size('L')], t.s), { created: 1, existing: 2, stocked: 0, repriced: 0 });
+  assert.throws(() => c.importProducts(t.db, t.u, [rows[0]!, rows[0]!], t.s), /Row 3: Часы appears twice/);
+  c.saveProduct(t.db, t.u, { name: 'Часы', sku: 'W-1', retail: 1 });
+  assert.throws(() => c.importProducts(t.db, t.u, [rows[0]!], t.s), /add a barcode/);
+});
+
+test('a row without a quantity still changes the price, but not from an order', () => {
+  const t = shop(), p = t.add('P', 500, 200, 3), code = t.db.get('SELECT barcode b FROM products WHERE id=?', p)!.b, row = { name: 'P', barcode: code, retail: '900' };
+  const price = () => ({ ...t.db.get('SELECT retail, supply FROM prices WHERE product_id=? AND shop_id=?', p, t.s) });
+  assert.equal(c.importProducts(t.db, t.u, [row, { name: 'New', retail: '5', qty: '1' }], t.s, { order: { supplier_id: c.byName(t.db, 'suppliers', 'S')! } }).repriced, 0);
+  assert.equal(price().retail, 500);
+  assert.equal(c.importProducts(t.db, t.u, [row], t.s).repriced, 1);
+  assert.deepEqual(price(), { retail: 900, supply: 200 });
+});
+
+test('names in Russian are the same in any letter case', () => {
+  const t = shop(), a = c.byName(t.db, 'suppliers', 'Ромашка');
+  assert.equal(c.byName(t.db, 'suppliers', 'РОМАШКА'), a);
+  const cat = c.byName(t.db, 'categories', 'стиральная машина')!;
+  assert.equal(t.db.get('SELECT name FROM categories WHERE id=?', cat)!.name, 'Стиральная машина');
+  t.db.update('categories', cat, { deleted: 1 });
+  c.byName(t.db, 'categories', 'СТИРАЛЬНАЯ МАШИНА');
+  assert.equal(t.db.get('SELECT deleted FROM categories WHERE id=?', cat)!.deleted, 0);
 });

@@ -1,6 +1,6 @@
 // Business rules. Every function that changes more than one row runs in a transaction.
 import { AppError, Db, hashPassword, id, now, q3, type Row } from './db.ts';
-import { priceCart, tierPercent, type LineIn, type Manual, type Promo } from '../shared/pricing.ts';
+import { priceCart, typedOnly, tierPercent, type LineIn, type Manual, type Promo } from '../shared/pricing.ts';
 import { ALL_PERMISSIONS } from '../shared/permissions.ts';
 
 export type User = { id: string; name: string; login: string; permissions: string[]; shop_ids: string[]; is_owner: boolean };
@@ -32,6 +32,8 @@ export const vatRate = (v: unknown): number | null => {
 const vatIn = (sum: number, rate: number | null) => (rate ? Math.round((sum * rate) / (100 + rate)) : 0);
 
 /* ───────── First run ───────── */
+/** What this business sells. A new shop starts with these; they are edited in Products, Categories. */
+const CATEGORIES = ['Accessories', 'GPS', 'Smart watches', 'Стиральная машина', 'Сушильная машина', 'Гладильная машина', 'Финишное оборудование', 'Химикаты', 'Запасные части', 'Сервисные услуги'];
 
 export function setup(db: Db, d: { company: string; shop: string; name: string; login: string; password: string }) {
   return db.tx(() => {
@@ -41,7 +43,7 @@ export function setup(db: Db, d: { company: string; shop: string; name: string; 
     const role = (name: string, permissions: string[], is_owner = 0) => { const r = id(); db.insert('roles', { id: r, name, permissions: JSON.stringify(permissions), is_owner }); return r; };
     const owner = role('Owner', ALL_PERMISSIONS, 1);
     role('Manager', ALL_PERMISSIONS.filter((p) => p !== 'settings.manage'));
-    role('Cashier', ['sales.sell', 'sales.return', 'sales.history', 'shift.manage', 'products.view', 'customers.view', 'customers.edit']);
+    role('Cashier', ['sales.sell', 'sales.return', 'sales.history', 'products.view', 'customers.view', 'customers.edit']);
     role('Storekeeper', ['products.view', 'stock.view', 'stock.import', 'stock.transfer', 'stock.writeoff', 'stock.count']);
     const user = id();
     db.insert('users', { id: user, name: d.name.trim(), login: d.login.trim(), pass: hashPassword(d.password), role_id: owner, created_at: now() });
@@ -49,6 +51,7 @@ export function setup(db: Db, d: { company: string; shop: string; name: string; 
     ['Cash', 'Uzcard', 'Humo', 'Click', 'Payme'].forEach((name, i) => db.insert('payment_types', { id: id(), name, is_cash: i === 0 ? 1 : 0, sort: i }));
     for (const [name, kind] of [['Other income', 'income'], ['Rent', 'expense'], ['Salaries', 'expense'], ['Utilities', 'expense'], ['Advertising', 'expense'], ['Other expense', 'expense']]) db.insert('fin_categories', { id: id(), name, kind });
     db.insert('loyalty', { id: id(), name: 'Standard cashback', kind: 'cashback', tiers: JSON.stringify([{ from: 0, percent: 1 }]), is_default: 1 });
+    for (const name of CATEGORIES) byName(db, 'categories', name);
     db.setSetting('company', d.company.trim());
     db.setSetting('receipt_footer', '');
     return user;
@@ -127,6 +130,8 @@ export function saveProduct(db: Db, u: User, d: Row): string {
       unit: d.unit || 'pcs', divisible: d.divisible ? 1 : 0, description: d.description ?? '', attributes: JSON.stringify(d.attributes ?? {}),
       traits: d.traits === undefined ? old?.traits ?? '{}' : JSON.stringify(d.traits),
       vat: d.vat === undefined ? old?.vat ?? null : vatRate(d.vat), min_stock: Number(d.min_stock) || 0, archived: d.archived ? 1 : 0,
+      // Goods received in series. So far only a mark on the product.
+      series: d.series === undefined ? old?.series ?? 0 : d.series ? 1 : 0,
     };
     if (old) db.update('products', pid, row);
     else db.insert('products', { ...row, id: pid, type, parent_id: d.parent_id || null, is_variative: variative, created_at: now() });
@@ -178,11 +183,12 @@ export function bulkProducts(db: Db, u: User, ids: string[], set: Row) {
   });
 }
 /** Finds or creates the names used in an import file. */
-export function byName(db: Db, table: 'categories' | 'brands' | 'suppliers', name?: string): string | null {
+export function byName(db: Db, table: 'categories' | 'brands' | 'suppliers' | 'characteristics', name?: string): string | null {
   const n = String(name ?? '').trim();
   if (!n) return null;
-  if (table !== 'suppliers') db.run(`UPDATE ${table} SET deleted=0 WHERE name=? COLLATE NOCASE`, n);
-  const f = db.get(`SELECT id FROM ${table} WHERE name=? COLLATE NOCASE`, n);
+  // Lists made earlier may hold a name twice in different case; the same spelling comes first.
+  const f = db.get(`SELECT * FROM ${table} WHERE fold(name)=fold(?) ORDER BY name<>?${table === 'suppliers' ? '' : ', deleted'} LIMIT 1`, n, n);
+  if (f?.deleted) db.update(table, f.id, { deleted: 0 });
   return f ? f.id : db.insert(table, { id: id(), name: n }).id;
 }
 /** Loads a file. The goods go into stock, or, with order set, into a draft order to a supplier. */
@@ -192,7 +198,18 @@ export function importProducts(db: Db, u: User, rows: Row[], shop_id: string, op
   return db.tx(() => {
     const items: Row[] = [];
     const seen = new Set<string>();
-    let created = 0;
+    let created = 0, repriced = 0;
+    const key = (v: unknown) => String(v ?? '').trim().toLowerCase();
+    // Without a barcode a row is matched by SKU, or by name when it has no SKU either. Only products from before this file count.
+    const before = db.all('SELECT id, name, sku FROM products WHERE is_variative=0'), used = new Set<string>();
+    const index = (f: 'name' | 'sku') => { const m = new Map<string, Row[]>(); for (const p of before) if (key(p[f])) m.set(key(p[f]), [...(m.get(key(p[f])) ?? []), p]); return m; };
+    const bySku = index('sku'), byTitle = index('name');
+    const match = (r: Row, fail: (m: string) => void): string | null => {
+      const found = (key(r.sku) ? bySku.get(key(r.sku)) : byTitle.get(key(r.name))) ?? [], same = found.filter((p) => key(p.name) === key(r.name));
+      if (same.length > 1) fail(`several products are called ${String(r.name).trim()}, add a barcode`);
+      // Variations share an SKU, so an unknown name among several is a new product.
+      return same[0]?.id ?? (found.length === 1 ? found[0].id : null);
+    };
     rows.forEach((r, i) => {
       const fail = (m: string) => { throw new AppError(`Row ${i + 2}: ${m}`); };
       if (!String(r.name ?? '').trim()) fail('name is empty');
@@ -203,18 +220,27 @@ export function importProducts(db: Db, u: User, rows: Row[], shop_id: string, op
       const code = String(r.barcode ?? '').trim();
       if (code && seen.has(code)) fail(`barcode ${code} appears twice`);
       seen.add(code);
-      let pid = code ? db.get('SELECT id FROM products WHERE barcode=?', code)?.id : null;
+      let pid = code ? db.get('SELECT id FROM products WHERE barcode=?', code)?.id : match(r, fail);
+      if (pid && used.has(pid)) fail(`${String(r.name).trim()} appears twice`);
       if (!pid) {
-        pid = saveProduct(db, u, { name: String(r.name), sku: String(r.sku ?? '').trim() || (opt.skus ? `A-${String(db.next('sku')).padStart(6, '0')}` : ''), barcode: code, no_barcode: opt.barcodes === false, category_id: byName(db, 'categories', r.category), brand_id: byName(db, 'brands', r.brand), supplier_id: byName(db, 'suppliers', r.supplier), unit: r.unit || 'pcs', retail, supply });
+        const unit = r.unit || 'pcs';
+        // Extra columns of the file become extra fields, added on first use.
+        const traits = Object.fromEntries(Object.entries(r.traits ?? {}).map(([name, value]) => [byName(db, 'characteristics', name), String(value)]));
+        pid = saveProduct(db, u, { description: String(r.description ?? ''), traits, divisible: ['kg', 'g', 'm', 'l'].includes(unit), name: String(r.name), sku: String(r.sku ?? '').trim() || (opt.skus ? `A-${String(db.next('sku')).padStart(6, '0')}` : ''), barcode: code, no_barcode: opt.barcodes === false, category_id: byName(db, 'categories', r.category), brand_id: byName(db, 'brands', r.brand), supplier_id: byName(db, 'suppliers', r.supplier), unit, retail, supply });
         created++;
+      } else if (!qty && !opt.order && retail && priceRow(db, pid, shop_id).retail !== retail) {
+        // With a quantity the import document sets the price; without one it is set here.
+        db.run('INSERT INTO prices(product_id,shop_id,supply,retail) VALUES(?,?,0,?) ON CONFLICT(product_id,shop_id) DO UPDATE SET retail=excluded.retail', pid, shop_id, retail);
+        repriced++;
       }
-      if (qty > 0) items.push({ product_id: pid, qty, supply, retail });
+      used.add(pid!);
+      if (qty > 0) items.push({ product_id: pid, qty, supply: r.supply ? supply : undefined, retail }); // no price given: the current one stays
     });
     if (opt.order) {
       need(items.length, 'The file has no quantities to order');
       saveDocument(db, u, { type: 'order', shop_id, supplier_id: opt.order.supplier_id, items });
     } else if (items.length) advanceDocument(db, u, saveDocument(db, u, { type: 'import', shop_id, items, comment: 'File import' }), 'finish');
-    return { created, existing: rows.length - created, stocked: items.length };
+    return { created, existing: rows.length - created, stocked: items.length, repriced };
   });
 }
 
@@ -260,6 +286,12 @@ export function saveDocument(db: Db, u: User, d: Row): string {
         // Freeze the expected quantity when the count is entered, so the till can keep selling meanwhile.
         item.qty = prev && prev.fact_qty === item.fact_qty ? prev.qty : stockQty(db, p.id, shop);
       } else if (type !== 'repricing') item.qty = qtyOf(it.qty);
+      // Goods in another unsent transfer are spoken for, so two drafts cannot promise the same stock.
+      if (type === 'transfer') {
+        const drafted = db.get("SELECT COALESCE(SUM(i.qty),0) n FROM document_items i JOIN documents d ON d.id=i.doc_id WHERE d.type='transfer' AND d.status='draft' AND d.shop_id=? AND d.id<>? AND i.product_id=?", shop, doc, p.id)!.n;
+        const free = Math.max(0, q3(stockQty(db, p.id, shop) - heldQty(db, p.id, shop) - drafted));
+        if (item.qty > free + 1e-9) throw new AppError(`Not enough stock: ${p.name} (available ${free})`, 409);
+      }
       db.insert('document_items', item);
     }
     return doc;
@@ -331,6 +363,8 @@ export function advanceDocument(db: Db, u: User, docId: string, action: 'send' |
         if (doc.type !== 'repricing') db.toSap('stock', docId, `${doc.type} #${doc.number}`, doc.shop_id, u.id);
       }
     }
+    // Drafts move nothing, so cancelling one is not news.
+    if (doc.type === 'transfer' && !(action === 'cancel' && doc.status === 'draft')) db.run('INSERT INTO notices(kind,doc_id,user_id,at) VALUES(?,?,?,?)', { send: 'sent', finish: 'received', cancel: 'cancelled' }[action], docId, u.id, now());
     db.audit(u.id, `${doc.type}.${action}`, `#${doc.number}`);
   });
 }
@@ -344,6 +378,54 @@ const payType = (db: Db, p: string) => need(p && db.get('SELECT 1 FROM payment_t
 export function shiftCash(db: Db, s: Row): number {
   return s.opening + db.get('SELECT COALESCE(SUM(o.amount),0) a FROM cash_ops o JOIN payment_types t ON t.id=o.payment_type_id WHERE o.shift_id=? AND t.is_cash=1', s.id)!.a;
 }
+/* ───────── The daily cash sheet ───────── */
+
+/** Cash that came into and left a shop's tills from one moment to another. */
+export function cashFlow(db: Db, shop: string, from: string, to: string): { income: number; outgo: number } {
+  return db.get(`SELECT COALESCE(SUM(MAX(o.amount,0)),0) income, COALESCE(SUM(MAX(-o.amount,0)),0) outgo FROM cash_ops o JOIN payment_types t ON t.id=o.payment_type_id JOIN cashboxes c ON c.id=o.cashbox_id
+    WHERE t.is_cash=1 AND c.shop_id=? AND o.at>=? AND o.at<=?`, shop, from, to) as { income: number; outgo: number };
+}
+export function openCashDay(db: Db, u: User, d: Row, date: string): string {
+  must(u, 'sales.sell'); need(d.shop_id && db.get('SELECT 1 FROM shops WHERE id=?', d.shop_id), 'Choose a shop'); mustShop(u, d.shop_id);
+  const opening = int(d.opening, 'Counted cash');
+  return db.tx(() => {
+    if (db.get('SELECT 1 FROM cash_days WHERE shop_id=? AND closed_at IS NULL', d.shop_id)) throw new AppError('Close the previous day first', 409);
+    if (db.get('SELECT 1 FROM cash_days WHERE shop_id=? AND date=?', d.shop_id, date)) throw new AppError('This day is already opened', 409);
+    const day = id();
+    db.insert('cash_days', { id: day, shop_id: d.shop_id, date, opening, opened_by: u.id, opened_at: now() });
+    db.audit(u.id, 'cash_day.open', `${date}: ${opening}`);
+    return day;
+  });
+}
+/** Closing records what was counted. It can be corrected until the owner signs. */
+export function closeCashDay(db: Db, u: User, dayId: string, d: Row) {
+  must(u, 'sales.sell');
+  const closing = int(d.closing, 'Counted cash');
+  db.tx(() => {
+    const day = db.get('SELECT * FROM cash_days WHERE id=?', dayId);
+    if (!day) throw new AppError('Day not found', 404);
+    mustShop(u, day.shop_id);
+    if (day.signed_at) throw new AppError('This day is signed', 409);
+    const at = now();
+    db.update('cash_days', dayId, { closing, ...cashFlow(db, day.shop_id, day.opened_at, at), closed_by: u.id, closed_at: at });
+    db.audit(u.id, 'cash_day.close', `${day.date}: ${closing}`);
+  });
+}
+export function signCashDay(db: Db, u: User, dayId: string) {
+  if (!u.is_owner) throw new AppError('You do not have permission for this', 403);
+  db.tx(() => {
+    const day = db.get('SELECT * FROM cash_days WHERE id=?', dayId);
+    if (!day) throw new AppError('Day not found', 404);
+    if (day.signed_at) throw new AppError('This day is signed', 409);
+    if (!day.closed_at) throw new AppError('Close the day first', 409);
+    db.update('cash_days', dayId, { signed_by: u.id, signed_at: now() });
+    db.audit(u.id, 'cash_day.sign', `${day.date}: ${day.closing}`);
+  });
+}
+
+/** The screens have no shifts. Sales are still filed under one, which is opened here by itself. */
+export const currentShift = (db: Db, u: User, cashbox: string): Row => openShift(db, cashbox)
+  ?? (db.insert('shifts', { id: id(), cashbox_id: cashbox, opened_by: u.id, opened_at: now(), opening: 0 }), openShift(db, cashbox)!);
 export function startShift(db: Db, u: User, d: Row) {
   must(u, 'shift.manage'); cashbox(db, u, d.cashbox_id);
   if (openShift(db, d.cashbox_id)) throw new AppError('This till already has an open shift', 409);
@@ -425,6 +507,33 @@ export function customerLoyalty(db: Db, c: Row) {
   return { kind: l.kind as string, name: l.name as string, percent: tierPercent(JSON.parse(l.tiers), customerSpent(db, c.id)) };
 }
 export const debtLeft = (d: Row): number => d.amount - d.paid - d.cancelled;
+/* ───────── Customer documents: passport or ID copies ───────── */
+
+/** The type is read from the file itself, never taken from the sender. */
+const SIGNS: [type: string, start: number[]][] = [['image/jpeg', [0xff, 0xd8, 0xff]], ['image/png', [0x89, 0x50, 0x4e, 0x47]], ['application/pdf', [0x25, 0x50, 0x44, 0x46]]];
+export function addCustomerFile(db: Db, u: User, customerId: string, d: Row): string {
+  must(u, 'customers.edit');
+  const who = db.get('SELECT name FROM customers WHERE id=?', customerId);
+  if (!who) throw new AppError('Customer not found', 404);
+  const data = Buffer.from(typeof d.data === 'string' ? d.data : '', 'base64');
+  const type = SIGNS.find(([, start]) => start.every((x, i) => data[i] === x))?.[0];
+  need(type, 'Choose a photo or a PDF');
+  need(data.length <= 5_000_000, 'The file is too large');
+  return db.tx(() => {
+    need(db.get('SELECT COUNT(*) n FROM customer_files WHERE customer_id=?', customerId)!.n < 5, 'A customer can have up to 5 files');
+    const fid = id(); db.insert('customer_files', { id: fid, customer_id: customerId, name: String(d.name ?? '').trim().slice(0, 120) || 'file', type, data, user_id: u.id, at: now() });
+    db.audit(u.id, 'customer.file.add', who.name);
+    return fid;
+  });
+}
+export function removeCustomerFile(db: Db, u: User, fileId: string) {
+  must(u, 'customers.edit');
+  const f = db.get('SELECT c.name FROM customer_files x JOIN customers c ON c.id=x.customer_id WHERE x.id=?', fileId);
+  if (!f) throw new AppError('File not found', 404);
+  db.run('DELETE FROM customer_files WHERE id=?', fileId);
+  db.audit(u.id, 'customer.file.delete', f.name);
+}
+
 /* ───────── Product photos ───────── */
 
 const jpeg = (v: unknown, max: number): Buffer => {
@@ -469,7 +578,7 @@ export function repayDebt(db: Db, u: User, d: Row) {
     if (!debt) throw new AppError('Debt not found', 404);
     mustShop(u, debt.shop_id);
     need(amount <= debtLeft(debt), `Only ${debtLeft(debt)} is left to pay`);
-    need(openShift(db, d.cashbox_id), 'Open a shift first');
+    currentShift(db, u, d.cashbox_id);
     db.update('debts', debt.id, { paid: debt.paid + amount });
     cashOp(db, u, { kind: 'debt_repay', cashbox_id: d.cashbox_id, payment_type_id: d.payment_type_id, amount, ref_id: debt.id });
   });
@@ -536,7 +645,7 @@ function quoteLines(db: Db, u: User, d: SaleIn, shop: string, at: string) {
     return { p, qty, price: d.offline && l.price !== undefined ? int(l.price, 'Price') : (priceRow(db, p.id, shop).retail as number) };
   });
   const input: LineIn[] = products.map((x, i) => ({ product_id: x.p.id, parent_id: x.p.parent_id, category_id: x.p.category_id, qty: x.qty, price: x.price, manual: d.lines[i].manual }));
-  const quote = priceCart(input, { promos: loadPromos(db), shopId: shop, now: at, code: d.promo_code, loyaltyPercent: loyalty.kind === 'discount' ? loyalty.percent : 0, cartManual: d.cart_manual });
+  const quote = priceCart(input, { promos: typedOnly(loadPromos(db)), shopId: shop, now: at, code: d.promo_code, cartManual: d.cart_manual });
   return { customer, loyalty, products, quote };
 }
 
@@ -554,8 +663,7 @@ export function createSale(db: Db, u: User, d: SaleIn) {
     const dup = db.get('SELECT id,number FROM orders WHERE client_ref=?', d.client_ref);
     if (dup) return { id: dup.id as string, number: dup.number as number, duplicate: true };
     const box = cashbox(db, u, d.cashbox_id), shop = box.shop_id as string;
-    const shift = openShift(db, d.cashbox_id);
-    if (!shift) throw new AppError('Open a shift first', 409);
+    const shift = currentShift(db, u, d.cashbox_id);
     const lines = d.lines ?? [];
     need(lines.length || d.returns?.length, 'The receipt is empty');
     if (lines.length) must(u, 'sales.sell');
@@ -656,7 +764,7 @@ export function sellGiftCard(db: Db, u: User, d: Row) {
     const g = db.get('SELECT * FROM gift_cards WHERE code=?', String(d.code ?? '').trim());
     if (!g) throw new AppError('Gift card not found', 404);
     need(g.status === 'new', 'This gift card was already sold');
-    need(openShift(db, d.cashbox_id), 'Open a shift first');
+    currentShift(db, u, d.cashbox_id);
     db.update('gift_cards', g.id, { status: 'active', sold_at: now() });
     // Money in, but not revenue: revenue is counted when the card is spent.
     cashOp(db, u, { kind: 'gift_sale', cashbox_id: d.cashbox_id, payment_type_id: d.payment_type_id, amount: g.amount, ref_id: g.id });

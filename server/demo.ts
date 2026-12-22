@@ -14,7 +14,7 @@ const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
 
 db.raw.exec('BEGIN');
 (db as any).depth = 1;
-const uid = c.setup(db, { company: 'MG Demo', shop: 'Chilonzor', name: 'Demo Owner', login: 'demo', password: 'demo-demo' });
+const uid = c.setup(db, { company: 'GARMIN', shop: 'Chilonzor', name: 'Demo Owner', login: 'demo', password: 'demo-demo' });
 const u: c.User = { id: uid, name: 'Demo Owner', login: 'demo', permissions: [], shop_ids: [], is_owner: true };
 c.createShop(db, { name: 'Yunusobod', address: 'Demo street 12' });
 const shops = db.all('SELECT * FROM shops ORDER BY rowid'), boxes = db.all('SELECT * FROM cashboxes ORDER BY rowid'), pays = db.all('SELECT * FROM payment_types ORDER BY sort');
@@ -42,7 +42,6 @@ shops.forEach((s, i) => sup.forEach((supplier_id) => {
 }));
 const first = ['Akmal', 'Malika', 'Jasur', 'Nigora', 'Sardor', 'Kamola', 'Otabek', 'Zarina', 'Rustam', 'Lola'], last = ['Karimov(a)', 'Aliyev(a)', 'Yusupov(a)', 'Rahimov(a)'];
 const people = Array.from({ length: 36 }, (_, i) => c.saveCustomer(db, u, { name: `${pick(first)} ${pick(last)}`, phone: `+99800000${String(1000 + i)}`, shop_id: shops[0].id }));
-db.insert('promos', { id: 'demo-promo', name: '10% off accessories', kind: 'PERCENT', config: '{"percent":10}', category_ids: JSON.stringify([c.byName(db, 'categories', 'Accessories')]), created_at: new Date().toISOString() });
 boxes.forEach((b) => c.startShift(db, u, { cashbox_id: b.id, opening: 500000 }));
 
 const nowMs = Date.now(), DAY = 86_400_000;

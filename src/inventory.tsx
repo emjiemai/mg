@@ -10,7 +10,9 @@ import { docName } from './warehouse.tsx';
 /** One stocktaking on a screen of its own: scan, then look at the result and finish. */
 export function Inventory({ id }: { id: string }) {
   const { boot, can, go, toast } = useApp(), { act, busy } = useAct(), local = `doc:stocktaking:${id}`;
-  const [d, setD] = useState<Any | null>(null), [err, setErr] = useState<string | null>(null), [screen, setScreen] = useState<'scan' | 'result'>('scan'), [mode, setMode] = useState('scan'), [tab, setTab] = useState('scanned'), [q, setQ] = useState(''), [ask, setAsk] = useState<string | null>(null), [report, setReport] = useState(false), [unsaved, setUnsaved] = useState(false);
+  const [d, setD] = useState<Any | null>(null), [err, setErr] = useState<string | null>(null), [screen, setScreen] = useState<'scan' | 'result'>('scan'), [mode, setMode] = useState('scan'), [tab, setTabRaw] = useState('all'), [kept, setKept] = useState<Set<string>>(new Set()), [q, setQ] = useState(''), [ask, setAsk] = useState<string | null>(null), [report, setReport] = useState(false), [unsaved, setUnsaved] = useState(false);
+  // A row whose count was touched stays in its list until another list is opened, so it cannot vanish between two digits.
+  const setTab = (v: string) => { setTabRaw(v); setKept(new Set()); };
   const cat = useLoad(d ? `/catalog?shop=${d.shop_id}` : null);
   // Saves go one after another, and each sends the whole list, so the last one wins.
   const chain = useRef(Promise.resolve()), latest = useRef<Any | null>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -36,25 +38,30 @@ export function Inventory({ id }: { id: string }) {
     const n = { ...d, items }; setD(n); latest.current = n; setUnsaved(true); void store(local, n).catch(() => {});
     clearTimeout(timer.current); timer.current = setTimeout(() => void save().catch((e) => toast(t(e.message), true)), 700);
   };
+  // The line a product gets when it is first counted.
+  const line = (p: Any, fact_qty: number) => ({ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, qty: p.qty, fact_qty, supply: p.supply ?? 0, retail: p.retail });
+  const count = (pid: string, fact_qty: any) => change(d.items.some((x: Any) => x.product_id === pid) ? d.items.map((x: Any) => (x.product_id === pid ? { ...x, fact_qty } : x)) : [{ ...line(by.get(pid)!, 0), fact_qty }, ...d.items]);
   const add = (p: Any) => {
     const has = d.items.find((i: Any) => i.product_id === p.id);
     if (has) change(d.items.map((i: Any) => (i === has ? { ...i, fact_qty: q3((Number(i.fact_qty) || 0) + (mode === 'scan' ? 1 : 0)) } : i)));
-    else change([{ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, qty: p.qty, fact_qty: 1, supply: p.supply ?? 0, retail: p.retail }, ...d.items]);
+    else change([line(p, 1), ...d.items]);
     setTab('scanned'); setQ('');
   };
 
-  // In a full count, what has not been scanned yet is a shortage.
+  // A full count lists every product; what has stock but has not been counted yet is a shortage.
   const scanned = new Set(d.items.map((i: Any) => i.product_id));
-  const missing = draft && d.full_count ? products.filter((p) => p.type === 'product' && !p.is_variative && p.qty !== 0 && !scanned.has(p.id)).map((p) => ({ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, qty: p.qty, fact_qty: 0, supply: p.supply ?? 0, retail: p.retail })) : [];
-  const all = [...d.items, ...missing].map((i: Any) => { const p = by.get(i.product_id); return { ...i, id: i.product_id, sku: p?.sku, photo: p?.photo, fact: Number(i.fact_qty) || 0, diff: q3((Number(i.fact_qty) || 0) - i.qty) }; });
-  const lists: Record<string, Any[]> = { scanned: all.filter((i) => i.fact > 0), short: all.filter((i) => i.diff < 0), extra: all.filter((i) => i.diff > 0), all };
+  const missing = draft && d.full_count ? products.filter((p) => p.type === 'product' && !p.is_variative && (!p.archived || p.qty !== 0) && !scanned.has(p.id)).map((p) => ({ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, qty: p.qty, fact_qty: 0, supply: p.supply ?? 0, retail: p.retail })) : [];
+  const all: Any[] = [...d.items, ...missing].map((i: Any) => { const p = by.get(i.product_id); return { ...i, id: i.product_id, sku: p?.sku, photo: p?.photo, fact: Number(i.fact_qty) || 0, diff: q3((Number(i.fact_qty) || 0) - i.qty) }; });
+  // By name, so that a row does not jump elsewhere while its count is being typed.
+  const byName = [...all].sort((a, b) => a.name.localeCompare(b.name));
+  const lists: Record<string, Any[]> = { scanned: all.filter((i) => i.fact > 0), short: byName.filter((i) => i.diff < 0), extra: byName.filter((i) => i.diff > 0), all: byName };
   const sum = (l: Any[], f: (i: Any) => number) => q3(l.reduce((s, i) => s + f(i), 0));
   const totals: [string, number, boolean?][] = [
     ['Units checked', sum(all, (i) => i.fact)], ['Units short', sum(lists.short!, (i) => -i.diff), true], ['Units extra', sum(lists.extra!, (i) => i.diff)],
     ...(cost ? [['Shortage at supply price', Math.round(sum(lists.short!, (i) => -i.diff * i.supply)), true] as [string, number, boolean]] : []), ['Shortage at retail price', Math.round(sum(lists.short!, (i) => -i.diff * i.retail)), true],
     ...(cost ? [['Surplus at supply price', Math.round(sum(lists.extra!, (i) => i.diff * i.supply))] as [string, number]] : []), ['Surplus at retail price', Math.round(sum(lists.extra!, (i) => i.diff * i.retail))],
   ];
-  const w = words(q), rows = lists[tab]!.filter((i) => w.every((x) => `${i.name} ${i.sku ?? ''} ${i.barcode ?? ''}`.toLowerCase().includes(x)));
+  const w = words(q), rows = (tab === 'scanned' ? all : byName).filter((i) => kept.has(i.id) || lists[tab]!.includes(i)).filter((i) => w.every((x) => `${i.name} ${i.sku ?? ''} ${i.barcode ?? ''}`.toLowerCase().includes(x)));
   const shopName = boot.all_shops.find((s: Any) => s.id === d.shop_id)?.name, sub = `${t(d.full_count ? 'Full stocktaking' : 'Partial stocktaking')} • ${shopName}`;
   const head = [t('Product'), t('Barcode'), t('Expected'), t('Counted'), t('Difference')];
   const cells = (l: Any[]) => l.map((i) => [i.name, i.barcode ?? '', i.qty, i.fact, i.diff]);
@@ -64,7 +71,7 @@ export function Inventory({ id }: { id: string }) {
     <Table key={tab} rows={rows} empty={t(tab === 'scanned' ? 'Start scanning products' : 'Nothing here yet')} cols={[
       { key: 'photo', label: t('Photo'), wide: true, render: (i) => <Photo id={i.photo} /> }, { key: 'name', label: t('Name') }, { key: 'sku', label: t('SKU'), wide: true, render: (i) => i.sku || '—' }, { key: 'barcode', label: t('Barcode'), wide: true },
       { key: 'qty', label: t('Expected'), right: true, render: (i) => num(i.qty) },
-      { key: 'fact', label: t('Counted'), right: true, render: (i) => (edit && scanned.has(i.id) ? <Qty aria-label={`${t('Counted')}: ${i.name}`} divisible={!!i.divisible} value={i.fact_qty} onChange={(v) => change(d.items.map((x: Any) => (x.product_id === i.id ? { ...x, fact_qty: v } : x)))} /> : num(i.fact)) },
+      { key: 'fact', label: t('Counted'), right: true, render: (i) => (edit ? <Qty aria-label={`${t('Counted')}: ${i.name}`} divisible={!!i.divisible} value={i.fact_qty} onChange={(v) => { setKept((k) => new Set(k).add(i.id)); count(i.id, v); }} /> : num(i.fact)) },
       { key: 'diff', label: t('Difference'), right: true, render: (i) => <b className={i.diff < 0 ? 'neg' : i.diff > 0 ? 'pos-n' : ''}>{i.diff > 0 ? '+' : ''}{num(i.diff)}</b> },
       ...(edit ? [{ key: 'x', label: '', right: true, render: (i: Any) => scanned.has(i.id) && <button className="icon" aria-label={`${t('Remove')}: ${i.name}`} onClick={() => change(d.items.filter((x: Any) => x.product_id !== i.id))}><Trash2 size={18} /></button> }] : [])]} /></>;
 

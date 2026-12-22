@@ -20,9 +20,26 @@ const DATES = ['created_at', 'sent_at', 'finished_at'] as const;
 const fits = (d: Any, f: Partial<DocFilter>) => (['status', 'shop_id', 'to_shop_id', 'supplier_id'] as const).every((k) => !f[k] || d[k] === f[k])
   && DATES.every((k) => { const a = f[`${k}From`], b = f[`${k}To`]; if (!a && !b) return true; const x = d[k] && localDay(Date.parse(d[k])); return !!x && (!a || x >= a) && (!b || x <= b); });
 
+const TOTALS = [['ordered', 'Ordered'], ['received', 'Received'], ['coming', 'On the way']] as const;
+
+/** Quantities per product across all orders, with Garmin preselected when it is one of the suppliers. */
+function OrderTotals({ kind }: { kind: 'ordered' | 'received' | 'coming' }) {
+  const { boot } = useApp(), { data, error, reload } = useLoad<Any[]>('/order-totals'), [supplier, setSupplier] = useState<string>(() => boot.suppliers.find((s: Any) => /garmin/i.test(s.name))?.id ?? ''), [q, setQ] = useState('');
+  const w = words(q), rows = (data ?? []).filter((r) => r[kind] > 0 && (!supplier || r.supplier_id === supplier) && w.every((x) => r.name.toLowerCase().includes(x)));
+  const label = t(TOTALS.find((x) => x[0] === kind)![1]);
+  return <>
+    <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Search the table')} />
+      <Select aria-label={t('Supplier')} value={supplier} empty={t('All suppliers')} options={boot.suppliers} onChange={setSupplier} /></div>
+    {!data ? <Loading error={error} retry={reload} /> : <Table key={`${supplier} ${q}`} rows={rows} empty={t('Nothing here yet')} foot={rows.length ? { [kind]: q3(rows.reduce((s, r) => s + r[kind], 0)) } : undefined}
+      onDownload={rows.length ? () => download(`orders-${kind}`, [[t('Product'), t('Supplier'), label], ...rows.map((r) => [r.name, r.supplier, r[kind]])]) : undefined}
+      cols={[{ key: 'name', label: t('Product') }, { key: 'supplier', label: t('Supplier') }, { key: kind, label, right: true, render: (r) => num(r[kind]) }]} />}
+  </>;
+}
+
 /** The list of one kind of warehouse document, or of two kinds behind a switch. */
 export function DocsPage({ types }: { types: string[] }) {
   const { can, go } = useApp(), [tab, setTab] = useState(types[0]!), [open, setOpen] = useState<string | null>(null), [make, setMake] = useState<'choose' | 'file' | 'inventory' | 'transfer' | null>(null), [q, setQ] = useState(''), [more, setMore] = useState(false), [filter, setFilter] = useState<Partial<DocFilter>>({}), [first, setFirst] = useState<Any>({});
+  const [total, setTotal] = useState<(typeof TOTALS)[number][0] | ''>('');
   const type = TYPES.find((x) => x[0] === tab)!, docs = useLoad<Any[]>(`/documents?type=${tab}`);
   const w = words(q), rows = (docs.data ?? []).filter((d) => d.type === tab && fits(d, filter) && w.every((x) => `${d.number} ${docName(d)} ${d.shop} ${d.to_shop ?? ''} ${d.supplier ?? ''}`.toLowerCase().includes(x)));
   const start = () => (tab === 'stocktaking' ? setMake('inventory') : tab === 'import' || tab === 'order' ? setMake('choose') : tab === 'transfer' ? setMake('transfer') : setOpen('new'));
@@ -30,7 +47,9 @@ export function DocsPage({ types }: { types: string[] }) {
   const save = () => download(tab, [['ID', t('Name'), t(tab === 'transfer' ? 'From shop' : 'Shop'), t('To shop'), t('Supplier'), t('Quantity'), t('Sum'), t('Status'), t('Created by'), t('Created')], ...rows.map((d) => [d.number, docName(d), d.shop, d.to_shop ?? '', d.supplier ?? '', d.units, Math.round(d.amount), t(STATUS[d.status]!), d.user, dateTime(d.created_at)])]);
   const units = (d: Any) => <span className="pair"><span>{num(d.ordered)}</span>{d.status === 'finished' && <span className="pos-n">✓ {num(d.received || d.ordered)}</span>}</span>;
   return <Page title={t(types.length > 1 ? TYPES.find((x) => x[0] === types[0])![1] : type[1])}>
-    {types.length > 1 && <Tabs value={tab} onChange={setTab} items={[['order', t('Order list')], ['order_return', t('Order returns')]]} />}
+    {types.length > 1 && <div className="row wrap"><Tabs value={total ? '' : tab} onChange={(v) => { setTotal(''); setTab(v); }} items={[['order', t('Order list')], ['order_return', t('Order returns')]]} />
+      <Tabs value={total} onChange={(v) => setTotal(v as typeof total)} items={TOTALS.map(([v, l]) => [v, t(l)] as [string, string])} /></div>}
+    {total ? <OrderTotals key={total} kind={total} /> : <>
     <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('ID, name, shop')} />
       <button className="btn" aria-expanded={more} onClick={() => setMore(!more)}><ListFilter size={18} aria-hidden />{t('Filters')}{more ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}</button>
       {can(type[2]) && <button className="btn primary" onClick={start}><Plus size={18} aria-hidden />{t(NEW[tab]!)}</button>}</div>
@@ -42,6 +61,7 @@ export function DocsPage({ types }: { types: string[] }) {
       { key: 'units', label: t(tab === 'repricing' ? 'Products' : 'Quantity'), right: true, render: (d) => (tab === 'repricing' ? d.lines : tab === 'order' || tab === 'transfer' ? units(d) : num(d.units)) },
       ...(tab === 'stocktaking' ? [{ key: 'diff', label: t('Difference'), right: true, render: (d: Any) => <span className="pair"><span className="pos-n">+{num(d.surplus)}</span><span className="neg">−{num(d.shortage)}</span></span> }, { key: 'diff_amount', label: t('Difference sum'), right: true, render: (d: Any) => num(Math.round(d.diff_amount)) }] : tab === 'repricing' ? [] : [{ key: 'amount', label: t('Sum'), right: true, render: (d: Any) => num(Math.round(d.amount)) }]),
       { key: 'status', label: t('Status'), render: (d) => <Badge s={d.status} /> }, { key: 'user', label: t('Created by'), wide: true }]} />}
+    </>}
     {open && <Doc key={open} id={open} type={type} first={first} onClose={() => { setOpen(null); setFirst({}); void docs.reload(); }} />}
     {make === 'choose' && <Modal title={t(NEW[tab]!)} onClose={() => setMake(null)}><div className="choices">
       <button onClick={() => { setMake(null); setOpen('new'); }}><PencilLine size={22} aria-hidden /><b>{t('Manually')}</b><small>{t('Search or scan products one by one')}</small></button>

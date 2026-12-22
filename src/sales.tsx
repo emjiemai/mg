@@ -71,17 +71,3 @@ export function ReceiptView({ id, onClose }: { id: string; onClose: () => void }
     {o.comment && <p>{o.comment}</p>}
   </Modal>;
 }
-export function Shifts() {
-  const { shop, reload: boot } = useApp(), { data, error, reload } = useLoad<Any[]>(`/shifts${qs({ shop })}`), [open, setOpen] = useState<Any | null>(null), [counted, setCounted] = useState<number | ''>(''), { act, busy } = useAct();
-  if (!data) return <Loading error={error} retry={reload} />;
-  const diff = (h: Any) => (h.closed_at ? h.counted - h.expected : null);
-  return <Page title={t('Cash shifts')}><Table empty={t('No shifts yet. Open one at the till.')} rows={data} onRow={(h) => { setOpen(h); setCounted(''); }} cols={[
-    { key: 'opened_at', label: t('Opened'), render: (h) => dateTime(h.opened_at) }, { key: 'closed_at', label: t('Closed'), render: (h) => (h.closed_at ? dateTime(h.closed_at) : <span className="badge active">{t('Open now')}</span>) }, { key: 'cashbox', label: t('Till') }, { key: 'opened_name', label: t('Employee') },
-    { key: 'expected', label: t('Cash expected'), right: true, render: (h) => num(h.expected) }, { key: 'counted', label: t('Cash counted'), right: true, render: (h) => num(h.counted) }, { key: 'diff', label: t('Difference'), right: true, render: (h) => (diff(h) ? <b className="neg">{num(diff(h))}</b> : num(diff(h))) }]} />
-    {open && <Modal title={open.closed_at ? t('Shift') : t('Close the shift')} onClose={() => setOpen(null)} footer={!open.closed_at && <button className="btn primary" disabled={counted === '' || busy} onClick={() => act(async () => { const r = await post('/shifts/close', { cashbox_id: open.cashbox_id, counted }); setOpen({ ...open, ...r, closed_at: new Date().toISOString() }); await reload(); await boot(); }, 'Shift closed')}>{t('Close shift')}</button>}>
-      <p>{open.cashbox} · {open.opened_name} · {dateTime(open.opened_at)}</p>
-      <dl className="totals"><div><dt>{t('Opening cash')}</dt><dd>{num(open.opening)}</dd></div>{open.lines.map((l: Any, i: number) => <div key={i}><dt>{t(l.name)} · {t(`op.${l.kind}`)} ({l.n})</dt><dd>{num(l.amount)}</dd></div>)}<div className="strong"><dt>{t('Cash expected')}</dt><dd>{num(open.expected)}</dd></div>{open.closed_at && <><div><dt>{t('Cash counted')}</dt><dd>{num(open.counted)}</dd></div><div className="strong"><dt>{t('Difference')}</dt><dd>{num(open.counted - open.expected)}</dd></div></>}</dl>
-      {!open.closed_at && <Field label={t('Count the cash in the drawer')}><Money autoFocus value={counted} onChange={setCounted} /></Field>}
-      {!open.closed_at && counted !== '' && counted !== open.expected && <p className="error">{t('Difference')}: {num(counted - open.expected)}</p>}
-    </Modal>}</Page>;
-}

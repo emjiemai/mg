@@ -2,17 +2,21 @@ import '@fontsource-variable/manrope';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Boxes, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, History, House, LayoutGrid, LogOut, MessageSquareWarning, ScanBarcode, Settings2, ShoppingCart, UserRound } from 'lucide-react';
+import { Bell, Boxes, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, History, House, LayoutGrid, LogOut, MessageSquareWarning, ScanBarcode, Settings2, ShoppingCart, UserRound, Users, Wallet } from 'lucide-react';
 import { lang, LANGS, setLang, t } from './i18n.ts';
 import { ApiError, flush, get, load, post, queued, store, type Any, type Queued } from './lib.ts';
-import { Ctx, Field, Loading, Modal, Select, Text, type App } from './ui.tsx';
+import { Ctx, Field, Loading, Modal, Page, Select, Text, type App } from './ui.tsx';
 import { Pos } from './pos.tsx';
-import { AllSales, Shifts } from './sales.tsx';
+import { AllSales } from './sales.tsx';
 import { Products } from './products.tsx';
 import { DocsPage } from './warehouse.tsx';
 import { Inventory } from './inventory.tsx';
 import { ManageCatalog } from './manage.tsx';
 import { Dashboard, Finance } from './reports.tsx';
+import { Customers } from './customers.tsx';
+import { Notices } from './notices.tsx';
+import { Leftovers } from './stock.tsx';
+import { CashDesk } from './kassa.tsx';
 import { Account } from './account.tsx';
 import { Settings } from './settings.tsx';
 import { ReportProblem } from './problem.tsx';
@@ -23,6 +27,8 @@ const NAV: Group[] = [
   { path: 'home', label: 'Dashboard', icon: House, subs: [{ path: 'home', label: 'Dashboard', any: ['reports.view'], view: () => <Dashboard /> }] },
   { path: 'products', label: 'Products', icon: Boxes, subs: [
     { path: 'products', label: 'Catalog', any: ['products.view'], view: (id) => (id === 'manage' ? <ManageCatalog /> : <Products />) },
+    { path: 'products/stock', label: 'Stock', any: ['stock.view'], view: () => <Leftovers /> },
+    { path: 'products/categories', label: 'Categories', any: ['products.edit'], view: () => <ManageCatalog /> },
     { path: 'products/import', label: 'Import', any: ['stock.import'], view: () => <DocsPage key="import" types={['import']} /> },
     { path: 'products/orders', label: 'Orders', any: ['stock.import'], view: () => <DocsPage key="orders" types={['order', 'order_return']} /> },
     { path: 'products/inventory', label: 'Stocktaking', any: ['stock.count'], view: (id) => (id ? <Inventory key={id} id={id} /> : <DocsPage key="inventory" types={['stocktaking']} />) },
@@ -31,9 +37,12 @@ const NAV: Group[] = [
   { path: 'sales', label: 'Sales', icon: ScanBarcode, subs: [
     { path: 'sales/new', label: 'New sale', any: ['sales.sell'], view: () => <Pos /> },
     { path: 'sales/all', label: 'All sales', any: ['sales.history', 'sales.return'], view: () => <AllSales /> },
-    { path: 'sales/shifts', label: 'Cash shifts', any: ['shift.manage'], view: () => <Shifts /> },
     { path: 'sales/cash', label: 'Cash operations', any: ['finance.view'], view: () => <Finance /> },
   ] },
+  { path: 'customers', label: 'Customers', icon: Users, subs: [{ path: 'customers', label: 'Customers', any: ['customers.view'], view: () => <Customers /> }] },
+  // 'owner' is no right of any role, so only owners get this page.
+  { path: 'notifications', label: 'Notifications', icon: Bell, subs: [{ path: 'notifications', label: 'Notifications', any: ['owner'], view: () => <Notices /> }] },
+  { path: 'kassa', label: 'Cash desk', icon: Wallet, subs: [{ path: 'kassa', label: 'Cash desk', any: ['sales.sell'], view: () => <CashDesk /> }] },
   { path: 'settings', label: 'Settings', icon: Settings2, subs: [{ path: 'settings', label: 'Settings', any: ['settings.manage'], view: () => <Settings /> }] },
 ];
 const Mark = () => <svg viewBox="40 45 600 600" className="mark" aria-hidden><g fill="#fc6902" stroke="#fc6902" strokeWidth="10" strokeLinejoin="round"><path d="M300 62 L62 200 L62 455 Q300 340 300 62 Z" /><path d="M380 62 L618 200 L618 455 Q380 340 380 62 Z" /><path d="M135 510 Q340 385 545 510 L340 628 Z" /></g></svg>;
@@ -80,6 +89,19 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
     return () => { live = false; clearInterval(i); removeEventListener('online', tick); removeEventListener('sale-queued', tick); };
   }, [boot.user.id]);
 
+  // Owners are told about new transfers: a number in the menu, and a message when it grows.
+  const [unread, setUnread] = useState(0), known = useRef<number | null>(null), isOwner = !!boot.user.is_owner;
+  useEffect(() => {
+    if (!isOwner) return;
+    const look = () => get('/notices/count').then(({ unread: n }) => {
+      if (n > (known.current ?? 0)) toast(`${t('New notifications')}: ${n}`);
+      known.current = n; setUnread(n);
+    }).catch(() => {});
+    void look(); const i = setInterval(look, 15_000); addEventListener('notices-seen', look);
+    return () => { clearInterval(i); removeEventListener('notices-seen', look); };
+  }, [isOwner, toast]);
+  const bell = (path: string) => path === 'notifications' && unread > 0 && <b className="count">{unread}</b>;
+
   const groups = NAV.map((g) => ({ ...g, subs: g.subs.filter((x) => x.any.some(can)) })).filter((g) => g.subs.length), subs = groups.flatMap((g) => g.subs);
   const parts = path.split('/'), own = parts[0] === 'account';
   // The longest address wins: products/import is its own page, not the catalog.
@@ -89,7 +111,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
   // On a phone the bottom bar holds the three everyday pages; the rest are in the menu.
   const everyday = ([['home', 'Dashboard', House], ['products', 'Catalog', Boxes], ['sales/new', 'New sale', ShoppingCart], ['sales/all', 'All sales', History]] as const).filter(([p]) => subs.some((x) => x.path === p));
   const app: App = useMemo(() => ({ boot, reload, shop, setShop: (s) => { localStorage.setItem('shop', s); setShopRaw(s); }, can, toast, online, go }), [boot, reload, shop, can, toast, online, go]);
-  const tab = (x: Sub) => <a key={x.path} href={`#/${x.path}`} aria-current={x === page ? 'page' : undefined} onClick={() => setTop(false)}><span>{t(x.label)}</span></a>;
+  const tab = (x: Sub) => <a key={x.path} href={`#/${x.path}`} aria-current={x === page ? 'page' : undefined} onClick={() => setTop(false)}><span>{t(x.label)}</span>{bell(x.path)}</a>;
   const leave = () => void signOut().catch((e) => toast(t(e.message), true));
   const account = <><div className="who"><b>{boot.user.name}</b><small>{boot.company}</small></div><LangPick /><a className="btn ghost" href="#/account" aria-current={own ? 'page' : undefined}><UserRound size={18} aria-hidden />{t('My account')}</a><button className="btn ghost" onClick={() => { setMore(false); setProblem(true); }}><MessageSquareWarning size={18} aria-hidden />{t('Report to developer')}</button><button className="btn ghost" onClick={leave}><LogOut size={18} aria-hidden />{t('Sign out')}</button></>;
   const initials = boot.user.name.split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
@@ -103,7 +125,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
           {boot.shops.length > 1 && <Select className="shop" aria-label={t('Shop')} value={shop} options={boot.shops} onChange={app.setShop} />}
           <nav aria-label={t('Main menu')}>{sub
             ? <><button className="nav-back" onClick={() => setTop(true)}><ChevronLeft size={16} aria-hidden /><sub.icon size={20} aria-hidden /><span>{t(sub.label)}</span></button><div className="subnav">{sub.subs.map(tab)}</div></>
-            : groups.map((g) => <a key={g.path} href={`#/${g.subs[0]!.path}`} title={t(g.label)} aria-current={g === group ? 'page' : undefined} onClick={() => setTop(false)}><g.icon size={20} aria-hidden /><span>{t(g.label)}</span><ChevronRight className="chev" size={17} aria-hidden /></a>)}</nav>
+            : groups.map((g) => <a key={g.path} href={`#/${g.subs[0]!.path}`} title={t(g.label)} aria-current={g === group ? 'page' : undefined} onClick={() => setTop(false)}><g.icon size={20} aria-hidden /><span>{t(g.label)}</span>{bell(g.path)}<ChevronRight className="chev" size={17} aria-hidden /></a>)}</nav>
           <div className="side-foot">
             <LangPick />
             <div className="me-row"><a className="me" href="#/account" title={t('My account')} aria-current={own ? 'page' : undefined}><span className="avatar">{initials}</span><span><b>{boot.user.name}</b><small>{boot.company}</small></span></a>
@@ -115,7 +137,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
           {(!online || waiting.length > 0) && <button className={`net ${online ? '' : 'off'}`} onClick={() => setShowWaiting(true)}>{!online && t('No connection. The till keeps working.')} {waiting.length > 0 && `${t('Sales waiting to be sent')}: ${waiting.length}`}</button>}
           {own ? <div className="view"><Account /></div> : page ? <div key={`${path}-${page.path === 'sales/new' ? '' : shop}`} className="view">{page.view(id)}</div> : <div className="empty">{t('Your role has no access to any section. Ask the owner.')}</div>}
         </main>
-        <nav className="bottom" aria-label={t('Main menu')}>{everyday.map(([p, label, Icon]) => <a key={p} href={`#/${p}`} aria-current={page?.path === p ? 'page' : undefined}><Icon size={20} aria-hidden /><span>{t(label)}</span></a>)}<button onClick={() => setMore(true)}><LayoutGrid size={20} aria-hidden /><span>{t('Menu')}</span></button></nav>
+        <nav className="bottom" aria-label={t('Main menu')}>{everyday.map(([p, label, Icon]) => <a key={p} href={`#/${p}`} aria-current={page?.path === p ? 'page' : undefined}><Icon size={20} aria-hidden /><span>{t(label)}</span></a>)}<button onClick={() => setMore(true)}><LayoutGrid size={20} aria-hidden /><span>{t('Menu')}</span>{bell('notifications')}</button></nav>
       </div>
       {more && <Modal title={t('Menu')} onClose={() => setMore(false)}>{boot.shops.length > 1 && <Field label={t('Shop')}><Select value={shop} options={boot.shops} onChange={app.setShop} /></Field>}<div onClick={(e) => { if ((e.target as Element).closest('a')) setMore(false); }}>{groups.map((g) => <nav key={g.path} className="more-list"><h3>{t(g.label)}</h3>{g.subs.map(tab)}</nav>)}<div className="account">{account}</div></div></Modal>}
       {problem && <ReportProblem onClose={() => setProblem(false)} />}

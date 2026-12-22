@@ -44,6 +44,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS shifts_one_open ON shifts(cashbox_id) WHERE cl
 CREATE TABLE IF NOT EXISTS payment_types(id TEXT PRIMARY KEY, name TEXT NOT NULL, is_cash INTEGER DEFAULT 0, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS loyalty(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, tiers TEXT NOT NULL, is_default INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE, birth_date TEXT, gender TEXT DEFAULT '', address TEXT DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', card_code TEXT UNIQUE, loyalty_id TEXT REFERENCES loyalty(id), cashback INTEGER NOT NULL DEFAULT 0, shop_id TEXT, created_at TEXT NOT NULL);
+-- Transfers the owner is told about, and how far each owner has read.
+CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, user_id TEXT, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notice_reads(user_id TEXT PRIMARY KEY, seen INTEGER NOT NULL);
+-- The daily cash sheet of a shop. The database itself refuses to change or remove a signed one.
+CREATE TABLE IF NOT EXISTS cash_days(id TEXT PRIMARY KEY, shop_id TEXT NOT NULL REFERENCES shops(id), date TEXT NOT NULL, opening INTEGER NOT NULL, opened_by TEXT NOT NULL, opened_at TEXT NOT NULL,
+  closing INTEGER, income INTEGER, outgo INTEGER, closed_by TEXT, closed_at TEXT, signed_by TEXT, signed_at TEXT, UNIQUE(shop_id, date));
+CREATE TRIGGER IF NOT EXISTS cash_days_keep BEFORE UPDATE ON cash_days WHEN OLD.signed_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'This day is signed'); END;
+CREATE TRIGGER IF NOT EXISTS cash_days_stay BEFORE DELETE ON cash_days WHEN OLD.signed_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'This day is signed'); END;
+CREATE TABLE IF NOT EXISTS customer_files(id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), name TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL, user_id TEXT, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS customer_files_c ON customer_files(customer_id);
 CREATE TABLE IF NOT EXISTS customer_notes(id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), text TEXT NOT NULL, important INTEGER DEFAULT 0, user_id TEXT, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY, client_ref TEXT UNIQUE, number INTEGER NOT NULL, type TEXT NOT NULL, shop_id TEXT NOT NULL REFERENCES shops(id), cashbox_id TEXT NOT NULL REFERENCES cashboxes(id), shift_id TEXT NOT NULL REFERENCES shifts(id), cashier_id TEXT NOT NULL REFERENCES users(id), customer_id TEXT REFERENCES customers(id), parent_id TEXT REFERENCES orders(id), subtotal INTEGER NOT NULL, discount INTEGER NOT NULL, total INTEGER NOT NULL, returned_sum INTEGER NOT NULL DEFAULT 0, refunded INTEGER NOT NULL DEFAULT 0, cashback_used INTEGER NOT NULL DEFAULT 0, cashback_earned INTEGER NOT NULL DEFAULT 0, promo_code TEXT, comment TEXT DEFAULT '', offline INTEGER DEFAULT 0, at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_at ON orders(at);
@@ -70,6 +80,7 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ['products', 'sap_code', 'TEXT'], ['products', 'vat', 'REAL'], ['products', 'traits', "TEXT NOT NULL DEFAULT '{}'"], ['categories', 'deleted', 'INTEGER NOT NULL DEFAULT 0'], ['brands', 'deleted', 'INTEGER NOT NULL DEFAULT 0'], ['shops', 'sap_code', 'TEXT'], ['shops', 'sap_customer', 'TEXT'], ['cashboxes', 'sap_account', 'TEXT'], ['payment_types', 'sap_account', 'TEXT'],
   ['suppliers', 'sap_code', 'TEXT'], ['customers', 'sap_code', 'TEXT'], ['fin_categories', 'sap_account', 'TEXT'],
   ['order_items', 'vat_rate', 'REAL'], ['order_items', 'vat', 'INTEGER NOT NULL DEFAULT 0'], ['orders', 'cashback_back', 'INTEGER NOT NULL DEFAULT 0'],
+  ['products', 'series', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 export class Db {
@@ -79,6 +90,8 @@ export class Db {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.raw = new DatabaseSync(file);
     this.raw.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000;');
+    // SQLite itself ignores case only in Latin letters.
+    this.raw.function('fold', { deterministic: true }, (s) => (s == null ? null : String(s).toLowerCase()));
     this.raw.exec(SCHEMA);
     for (const [t, c, type] of COLUMNS) if (!this.all(`PRAGMA table_info(${t})`).some((x) => x.name === c)) this.raw.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
     // Variations made before attributes had their own list.

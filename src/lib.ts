@@ -89,3 +89,17 @@ export async function readPhoto(f: File): Promise<NewPhoto> {
   };
   return { full: make(1200, 0.82), thumb: make(240, 0.75) };
 }
+
+/** A passport or ID copy: a PDF as it is, a photo made smaller but still readable. */
+export async function readDocument(f: File): Promise<{ name: string; data: string }> {
+  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+    if (f.size > 5_000_000) throw new ApiError('The file is too large', 400);
+    const url = await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+    return { name: f.name, data: url.slice(url.indexOf(',') + 1) };
+  }
+  const img = await createImageBitmap(f).catch(() => { throw new ApiError('Choose a photo or a PDF', 400); });
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height)), c = document.createElement('canvas'), g = c.getContext('2d')!;
+  c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return { name: f.name, data: c.toDataURL('image/jpeg', 0.85).split(',')[1]! };
+}

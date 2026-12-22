@@ -1,5 +1,5 @@
 export const PERMISSIONS = {
-  Sales: { 'sales.sell': 'Make sales', 'sales.return': 'Returns and exchanges', 'sales.discount': 'Give manual discounts', 'sales.debt': 'Sell on credit', 'sales.history': 'View all sales', 'shift.manage': 'Open and close shifts' },
+  Sales: { 'sales.sell': 'Make sales', 'sales.return': 'Returns and exchanges', 'sales.discount': 'Give manual discounts', 'sales.debt': 'Sell on credit', 'sales.history': 'View all sales' },
   Products: { 'products.view': 'View catalog', 'products.edit': 'Edit catalog', 'products.cost': 'See supply prices' },
   Warehouse: { 'stock.view': 'View warehouse documents', 'stock.import': 'Imports and purchase orders', 'stock.transfer': 'Transfers', 'stock.writeoff': 'Write-offs', 'stock.count': 'Stocktaking', 'stock.reprice': 'Repricing' },
   Customers: { 'customers.view': 'View customers', 'customers.edit': 'Edit customers', 'debts.manage': 'Manage customer debts' },

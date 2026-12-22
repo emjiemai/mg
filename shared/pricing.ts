@@ -30,6 +30,12 @@ export function promoLive(p: Promo, shopId: string, now: string, code?: string |
   return !p.shop_ids.length || p.shop_ids.includes(shopId);
 }
 
+/**
+ * This shop gives no discount by itself: a promotion counts only when the seller types its code.
+ * Used by the server and the till, which also leave out the loyalty discount.
+ */
+export const typedOnly = (promos: Promo[]) => promos.filter((p) => !!p.code);
+
 const covers = (p: Promo, l: LineIn) =>
   (!p.product_ids.length && !p.category_ids.length)
   || p.product_ids.includes(l.product_id)

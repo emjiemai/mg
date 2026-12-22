@@ -41,12 +41,12 @@ export function Page({ title, actions, children }: { title: string; actions?: Re
   return <div className="page"><header className="page-head"><h1>{title}</h1><div className="actions">{actions}</div></header>{children}</div>;
 }
 
-export function Modal({ title, onClose, children, wide, footer, center, full, action }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode; center?: boolean; full?: boolean; action?: ReactNode }) {
+export function Modal({ title, onClose, children, wide, footer, center, full, action, drawer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; drawer?: boolean; footer?: ReactNode; center?: boolean; full?: boolean; action?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null), close = useRef(onClose), hid = useId();
   close.current = onClose;
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
   return (
-    <dialog ref={ref} className={`modal${wide ? ' wide' : ''}${center ? ' center' : ''}${full ? ' full' : ''}`} aria-labelledby={hid} onCancel={(e) => { e.preventDefault(); close.current(); }}>
+    <dialog ref={ref} className={`modal${wide ? ' wide' : ''}${center ? ' center' : ''}${full ? ' full' : ''}${drawer ? ' drawer' : ''}`} aria-labelledby={hid} onCancel={(e) => { e.preventDefault(); close.current(); }}>
       <header>{full && <button className="btn round" aria-label={t('Go back')} onClick={onClose}><ChevronLeft size={18} aria-hidden /></button>}<h2 id={hid}>{title}</h2>{full ? action : <button className="icon" aria-label={t('Close')} onClick={onClose}><X size={20} /></button>}</header>
       <div className="modal-body">{children}</div>
       {footer && <footer>{footer}</footer>}

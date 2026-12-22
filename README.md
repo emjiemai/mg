@@ -54,7 +54,7 @@ The first run creates one till (`Till 1`), five payment types (Cash, Uzcard, Hum
 npm run demo
 ```
 
-This builds nothing, so run `npm run build` first. It writes `data/demo.db`, recreates it every time, never touches `data/shop.db`, and uses a pretend SAP. It has two shops, about 45 days of sales, 36 customers, debts and a promotion. The password for every demo login is `demo-demo`:
+This builds nothing, so run `npm run build` first. It writes `data/demo.db`, recreates it every time, never touches `data/shop.db`, and uses a pretend SAP. It has two shops, about 45 days of sales, 36 customers and debts. The password for every demo login is `demo-demo`:
 
 | Login | Role | Shops |
 |---|---|---|
@@ -73,14 +73,18 @@ This builds nothing, so run `npm run build` first. It writes `data/demo.db`, rec
 |---|---|---|---|
 | Dashboard | Dashboard | `#/home` | `reports.view` |
 | Products | Catalog | `#/products` | `products.view` |
+| | Stock: quantity of each product in each warehouse | `#/products/stock` | `stock.view` |
+| | Categories (with brands and extra fields) | `#/products/categories` | `products.edit` |
 | | Import | `#/products/import` | `stock.import` |
 | | Orders and order returns | `#/products/orders` | `stock.import` |
 | | Stocktaking | `#/products/inventory` | `stock.count` |
 | | Transfer | `#/products/transfer` | `stock.transfer` |
 | Sales | New sale (the till) | `#/sales/new` | `sales.sell` |
 | | All sales | `#/sales/all` | `sales.history` or `sales.return` |
-| | Cash shifts | `#/sales/shifts` | `shift.manage` |
 | | Cash operations | `#/sales/cash` | `finance.view` |
+| Customers | Customers | `#/customers` | `customers.view` |
+| Notifications | Transfers between shops: sent, received, cancelled | `#/notifications` | owner |
+| Cash desk | Daily cash sheet: opened and closed by a seller, signed by the owner for good | `#/kassa` | `sales.sell`, signing: owner |
 | Settings | Settings | `#/settings` | `settings.manage` |
 | (your name) | My account | `#/account` | anyone signed in |
 
@@ -92,7 +96,6 @@ The code and the server side exist, but no menu item opens them:
 
 | Screen | Code | What you cannot do from the interface meanwhile |
 |---|---|---|
-| Customers | `src/customers.tsx` | Customer profiles and notes, **record debt repayments**. The till can still pick and add customers |
 | Marketing | `src/marketing.tsx` | Set up promotions, promo codes, loyalty levels and gift cards |
 | Reports | `Reports` in `src/reports.tsx` | Open the report list |
 | Suppliers | `SuppliersPage` in `src/warehouse.tsx` | See supplier balances and pay a supplier. New suppliers can still be added from an import or order |
@@ -117,21 +120,22 @@ To bring one back, add it to `NAV` in `src/main.tsx`.
 |---|---|
 | Till | Search, barcode scanner, camera scan where the browser supports it, manual discounts per line and per receipt, promo codes, held receipts, split payment, change, sale on credit, cashback, gift cards, receipt printing, selling offline |
 | Returns | Full, partial and exchange, from the original receipt |
-| Shifts | Opening cash, closing count, difference |
 | All sales | Grouped by day, search by number, customer or phone, totals by payment type, printable report |
 | Products | Products, services, bundles, variations, up to 10 photos, price per shop, low-stock warning, filters, Excel export, price tags (58 × 40 mm) with EAN-13 barcodes |
 | File import | XLSX, CSV, TSV or TXT, into stock at once or into a draft order. Missing barcodes and SKUs can be generated. If one row is wrong, nothing is loaded |
 | Warehouse | Imports, purchase orders, returns to suppliers, transfers, write-offs, stocktaking (full or partial, by scanning or by hand), repricing, supplier balances |
-| Customers | Profile, history, tags, notes, debts and repayments |
+| Customers | Profile, history, tags, notes, debts and repayments, passport or ID copies (photo or PDF, up to 5 files of 5 MB) |
 | Marketing | 7 promotion types, promo codes, discount and cashback programmes with levels, gift cards |
 | Money | Income, expenses, supplier payments, cash collection, moves between tills |
 | Reports | Dashboard and 22 reports |
 | Settings | Company, VAT, receipt text, shops, tills, employees, roles, payment types, activity log, backup |
 | My account | Change your password, sign out other devices |
 
-The file import template has these columns. `name` and `retail` are required:
+The file import template is [public/template.xlsx](public/template.xlsx). `НАИМЕНОВАНИЕ` and `РОЗНИЧНАЯ ЦЕНА (UZS)` are required:
 
-`name`, `barcode`, `sku`, `category`, `brand`, `supplier`, `unit`, `supply`, `retail`, `qty`
+`НАИМЕНОВАНИЕ`, `АРТИКУЛ`, `БАРКОД`, `КОЛ-ВО`, `ЦЕНА ПОСТАВКИ (USD)`, `РОЗНИЧНАЯ ЦЕНА (UZS)`, `Код упаковки`, `ИКПУ`, `КАТЕГОРИЯ`, `БРЕНД`, `ЕДИНИЦА ИЗМЕРЕНИЯ`, `ПОСТАВЩИК`, `ОПИСАНИЕ`, `V_Бокс`, `Местоположение / Номер коробки`
+
+Supply prices in dollars are converted to so‘m with the rate entered when loading. `Код упаковки`, `ИКПУ`, `V_Бокс` and the box number become extra fields of the product. Description and extra fields are saved for new products only. The English names of the catalog export (`name`, `barcode`, …, `supply` in so‘m, `retail`, `qty`) work too.
 
 Units: `pcs`, `kg`, `g`, `m`, `l`, `pack`.
 
@@ -153,10 +157,10 @@ A promotion can be limited to dates, shops, products, categories or a promo code
 
 - Money is in whole so‘m only. Quantities have up to three decimals.
 - Prices include VAT.
-- An item gets one promotion or the loyalty discount, whichever is better for the customer. They never add up. Manual discounts come after.
+- No discount applies by itself. A discount is what the seller types: by hand, or as a promo code. Promotions without a code and loyalty discount programmes are not applied. Manual discounts come after a promo code.
 - The cost of goods is the weighted average of supply prices.
 - A return first takes back the cashback part, then reduces the customer's debt, and only then gives money.
-- Selling needs an open shift on the till.
+- There are no cash shifts on the screens. The server files each sale under a shift it opens by itself.
 - Stock cannot go below zero, except for offline sales and stocktaking.
 - A held receipt reserves its goods until it is finished or deleted.
 - A transfer leaves the sending shop when sent. If less arrives, the rest goes back to the sending shop.
@@ -173,7 +177,6 @@ A promotion can be limited to dates, shops, products, categories or a promo code
 | `sales.discount` | Give manual discounts | ✓ | ✓ | | |
 | `sales.debt` | Sell on credit | ✓ | ✓ | | |
 | `sales.history` | View all sales | ✓ | ✓ | ✓ | |
-| `shift.manage` | Open and close shifts | ✓ | ✓ | ✓ | |
 | `products.view` | View catalog | ✓ | ✓ | ✓ | ✓ |
 | `products.edit` | Edit catalog | ✓ | ✓ | | |
 | `products.cost` | See supply prices | ✓ | ✓ | | |
@@ -352,7 +355,7 @@ shared/
 src/
   main.tsx          sign-in, menu and routing
   pos.tsx           the till
-  sales.tsx         all sales, receipts, returns, shifts
+  sales.tsx         all sales, receipts, returns
   products.tsx      catalog
   import.tsx        loading products from a file
   inventory.tsx     stocktaking screen
@@ -386,7 +389,7 @@ One SQLite file. Tables are created at start, and columns added in later version
 | Stock | `stock`, `movements`, `documents`, `document_items` |
 | Sales | `orders`, `order_items`, `held`, `held_items` |
 | Money | `cash_ops`, `payment_types`, `fin_categories`, `debts` |
-| Marketing | `customers`, `customer_notes`, `loyalty`, `promos`, `gift_cards`, `gift_uses` |
+| Marketing | `customers`, `customer_notes`, `customer_files`, `notices`, `notice_reads`, `loyalty`, `promos`, `gift_cards`, `gift_uses` |
 | SAP | `sap_queue` |
 
 `movements` records every stock change, so stock on any past date can be rebuilt.
@@ -406,7 +409,7 @@ Used by the interface. It is not a public API and may change. Bodies and answers
 | Warehouse | `GET /api/documents`, `/api/documents/:id`, `/api/suppliers` · `POST /api/documents`, `/api/documents/:id/:action` (`send`, `finish`, `cancel`) |
 | Till | `POST /api/sales/quote`, `/api/sales` · `GET /api/sales`, `/api/sales/:id` · `GET`, `POST /api/held` · `DELETE /api/held/:id` |
 | Shifts and money | `GET /api/shifts`, `/api/money` · `POST /api/shifts/open`, `/api/shifts/close`, `/api/money` |
-| Customers | `GET`, `POST /api/customers` · `GET /api/customers/:id` · `POST /api/customers/:id/notes` |
+| Customers | `GET`, `POST /api/customers` · `GET /api/customers/:id` · `POST /api/customers/:id/notes`, `/api/customers/:id/files` · `GET`, `DELETE /api/customer-files/:id` |
 | Debts | `GET /api/debts`, `/api/debts/repayments` · `POST /api/debts/repay` |
 | Marketing | `GET`, `POST /api/promos` · `POST /api/loyalty` · `GET`, `POST /api/gift-cards` · `GET /api/gift-cards/:code` · `POST /api/gift-cards/sell` |
 | Reports | `GET /api/dashboard`, `/api/reports/:name` |

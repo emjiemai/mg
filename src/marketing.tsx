@@ -50,7 +50,7 @@ function Loyalty() {
 }
 function Gifts() {
   const { data, error, reload } = useLoad<Any[]>('/gift-cards'), { boot, shop, can } = useApp(), [d, setD] = useState<Any | null>(null), [sell, setSell] = useState<Any | null>(null), { act, busy } = useAct();
-  const tills = boot.cashboxes.filter((c: Any) => c.shop_id === shop && c.shift_id);
+  const tills = boot.cashboxes.filter((c: Any) => c.shop_id === shop);
   if (!data) return <Loading error={error} retry={reload} />;
   return <><button className="btn" onClick={() => setD({ count: 10, amount: '', expires_at: '' })}><Plus size={16} aria-hidden />{t('Create cards')}</button>
     <Table rows={data} empty={t('No gift cards yet')} cols={[{ key: 'code', label: t('Card code'), render: (g) => <code>{g.code}</code> }, { key: 'status', label: t('Status'), render: (g) => <Badge s={g.status} /> }, { key: 'amount', label: t('Amount'), right: true, render: (g) => num(g.amount) }, { key: 'balance', label: t('Balance'), right: true, render: (g) => num(g.balance) }, { key: 'expires_at', label: t('Valid until'), render: (g) => day(g.expires_at) }, { key: 'x', label: '', right: true, render: (g) => g.status === 'new' && can('sales.sell') && <button className="btn" onClick={() => setSell({ ...g, till: tills[0]?.id, type: boot.payment_types[0].id })}>{t('Sell')}</button> }]} />

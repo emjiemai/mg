@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, CreditCard, HandCoins, History, MessageSquarePlus, Minus, Pause, QrCode, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
-import { priceCart, type Manual, type Promo } from '../shared/pricing.ts';
+import { Banknote, ChevronLeft, CreditCard, HandCoins, History, MessageSquarePlus, Minus, Pause, QrCode, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
+import { priceCart, typedOnly, type Manual, type Promo } from '../shared/pricing.ts';
 import { t } from './i18n.ts';
 import { ApiError, dateTime, del, enqueue, get, load, localDay, num, post, q3, qs, store, uuid, type Any } from './lib.ts';
 import { Confirm, Empty, Field, Loading, matches, Modal, Money, Photo, Qty, ScanButton, Scanner, Select, Tabs, Text, useAct, useApp, words } from './ui.tsx';
@@ -37,7 +37,7 @@ export function Pos() {
   const stocked = (p: Any) => (p.type === 'product' ? q3(p.qty - p.held) : null);
   const lines = cart.lines.filter((l) => by.has(l.product_id));
   const local = useMemo(() => priceCart(lines.map((l) => { const p = by.get(l.product_id)!; return { product_id: p.id, parent_id: p.parent_id, category_id: p.category_id, qty: Number(l.qty) || 0, price: p.retail, manual: l.manual }; }),
-    { promos: cat?.promos ?? [], shopId: shop, now: new Date().toISOString(), code: cart.promo, loyaltyPercent: cart.customer?.loyalty?.kind === 'discount' ? cart.customer.loyalty.percent : 0, cartManual: cart.manual }), [cart, by, cat, shop]);
+    { promos: typedOnly(cat?.promos ?? []), shopId: shop, now: new Date().toISOString(), code: cart.promo, cartManual: cart.manual }), [cart, by, cat, shop]);
   const saleBody = () => ({
     client_ref: cart.ref, cashbox_id: till?.id, held_id: cart.held_id, customer_id: cart.customer?.id ?? null, promo_code: cart.promo || null, comment: cart.comment, cart_manual: cart.manual,
     lines: lines.map((l) => ({ product_id: l.product_id, qty: Number(l.qty), seller_id: l.seller_id || boot.user.id, manual: l.manual ?? null })), returns: cart.returns?.items.map(({ item_id, qty }) => ({ item_id, qty })) ?? [],
@@ -70,7 +70,6 @@ export function Pos() {
 
   if (!cat) return <Loading error={err} retry={refresh} />;
   if (!till) return <Empty>{t('This shop has no till. Add one in Settings.')}</Empty>;
-  if (!till.shift_id) return <OpenShift till={till} onDone={async () => { await reload(); }} />;
 
   const count = q3(lines.reduce((s, l) => s + (Number(l.qty) || 0), 0));
   const canPay = (lines.length > 0 || !!cart.returns) && !badQty && !quoteErr && due !== null && (!online || !!quote);
@@ -135,10 +134,7 @@ export function Pos() {
       {dlg === 'clear' && <Confirm text={t('Clear this receipt?')} yes={t('Clear')} onClose={() => setDlg(null)} onYes={() => setCart(newCart())} />}
       {dlg === 'customer' && <PickCustomer onClose={() => setDlg(null)} onPick={(customer) => { setCart({ ...cart, customer }); setDlg(null); }} />}
       {dlg === 'discount' && <Discount cart={cart} onClose={() => setDlg(null)} onSave={(x) => { setCart({ ...cart, ...x }); setDlg(null); }} />}
-      {dlg === 'hold' && <Hold cart={cart} shop={shop} onClose={() => setDlg(null)} onDone={() => { setCart(newCart()); setDlg(null); void refresh(); }} />}
-      {dlg === 'held' && <Held shop={shop} onClose={() => setDlg(null)} onPick={(h) => { setCart({ ...newCart(), ...h.cart, held_id: h.id, ref: uuid() }); setDlg(null); }} />}
-      {line !== null && lines[line] && <LineEdit line={lines[line]} product={by.get(lines[line].product_id)!} onClose={() => setLine(null)} onSave={(x) => { setLineAt(lines[line].product_id, x); setLine(null); }} />}
-      {dlg === 'pay' && due !== null && <Pay due={due} cart={cart} quote={quote} onClose={() => setDlg(null)} onHold={lines.length && !cart.returns && online ? () => setDlg('hold') : undefined} onPay={async (pay) => {
+      {dlg === 'pay' && due !== null && <Pay due={due} cart={cart} quote={quote} shopName={boot.all_shops.find((x: Any) => x.id === shop)?.name ?? ''} items={lines.map((l, i) => ({ name: by.get(l.product_id)!.name, price: by.get(l.product_id)!.retail, qty: Number(l.qty) || 0, total: local.lines[i]!.total }))} onClose={() => setDlg(null)} onHold={lines.length && !cart.returns && online ? () => setDlg('hold') : undefined} onPay={async (pay) => {
         const body = { ...saleBody(), ...pay };
         const finish = () => { setCart(newCart()); setDlg(null); void refresh(); setTimeout(() => box.current?.focus(), 50); };
         try { const r = await post('/sales', body); finish(); return { id: r.id, number: r.number }; }
@@ -152,15 +148,13 @@ export function Pos() {
           return { id: null, number: null };
         }
       }} />}
+      {dlg === 'hold' && <Hold cart={cart} shop={shop} onClose={() => setDlg(null)} onDone={() => { setCart(newCart()); setDlg(null); void refresh(); }} />}
+      {dlg === 'held' && <Held shop={shop} onClose={() => setDlg(null)} onPick={(h) => { setCart({ ...newCart(), ...h.cart, held_id: h.id, ref: uuid() }); setDlg(null); }} />}
+      {line !== null && lines[line] && <LineEdit line={lines[line]} product={by.get(lines[line].product_id)!} onClose={() => setLine(null)} onSave={(x) => { setLineAt(lines[line].product_id, x); setLine(null); }} />}
     </div>
   );
 }
 
-function OpenShift({ till, onDone }: { till: Any; onDone: () => Promise<void> }) {
-  const { can } = useApp(), { act, busy } = useAct(), [v, setV] = useState<number | ''>('');
-  if (!can('shift.manage')) return <Empty>{t('The shift is closed. Ask an employee who can open it.')}</Empty>;
-  return <form className="card narrow" onSubmit={(e) => { e.preventDefault(); void act(async () => { await post('/shifts/open', { cashbox_id: till.id, opening: v || 0 }); await onDone(); }, 'The shift is open'); }}><h1>{t('Open a shift')}</h1><p>{till.name}</p><Field label={t('Cash in the drawer now')}><Money autoFocus value={v} onChange={setV} placeholder="0" /></Field><button className="btn primary big" disabled={busy}>{t('Open shift')}</button></form>;
-}
 
 function PickCustomer({ onPick, onClose }: { onPick: (c: Any) => void; onClose: () => void }) {
   const [s, setS] = useState(''), [list, setList] = useState<Any[] | null>(null), [err, setErr] = useState(''), [add, setAdd] = useState(false), { can } = useApp();
@@ -208,48 +202,86 @@ function Held({ shop, onPick, onClose }: { shop: string; onPick: (h: Any) => voi
 }
 
 const payIcon = (p: Any) => (p.is_cash ? Banknote : /click|payme|uzum|apelsin|qr/i.test(p.name) ? QrCode : CreditCard);
-/** One tap pays everything with one method. "Mixed payment" opens a sum for each method. */
-function Pay({ due, cart, quote, onPay, onHold, onClose }: { due: number; cart: Cart; quote: Any | null; onPay: (p: Any) => Promise<{ id: string | null; number: number | null }>; onHold?: () => void; onClose: () => void }) {
+/**
+ * The receipt on the left, the ways to pay on the right. A tap adds a way holding what is left to pay;
+ * type a part of it, tap a second way, and the rest goes there.
+ */
+function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { due: number; cart: Cart; quote: Any | null; shopName: string; items: Any[]; onPay: (p: Any) => Promise<{ id: string | null; number: number | null }>; onHold?: () => void; onClose: () => void }) {
   const { boot, can, toast, online } = useApp(), types = boot.payment_types.filter((p: Any) => p.active), refund = due < 0, total = Math.abs(due);
-  const [mixed, setMixed] = useState(false), [one, setOne] = useState(''), [got, setGot] = useState<number | ''>(''), [amt, setAmt] = useState<Record<string, number | ''>>({}), [cashback, setCashback] = useState<number | ''>(''), [gift, setGift] = useState<Any | null>(null), [code, setCode] = useState(''), [debt, setDebt] = useState<number | ''>(''), [dueDate, setDueDate] = useState(''), [print, setPrint] = useState(localStorage.getItem('print') !== '0');
+  const [amt, setAmt] = useState<Record<string, number | ''>>({}), [cashback, setCashback] = useState<number | ''>(''), [gift, setGift] = useState<Any | null>(null), [code, setCode] = useState(''), [dueDate, setDueDate] = useState(''), [print, setPrint] = useState(localStorage.getItem('print') !== '0');
+  // The way that was given "the rest" keeps following it until its own sum is typed.
+  const [auto, setAuto] = useState('');
   const { act, busy } = useAct();
   const cashId = types.find((p: Any) => p.is_cash)?.id, bonus = (cashback || 0) + (gift?.use || 0), rest = Math.max(0, total - bonus);
-  const paid: Record<string, number> = mixed ? Object.fromEntries(types.map((p: Any) => [p.id, amt[p.id] || 0])) : one && one !== 'debt' ? { [one]: one === cashId && got !== '' && !refund ? got : rest } : {};
-  const credit = mixed ? debt || 0 : one === 'debt' ? rest : 0, entered = Object.values(paid).reduce((s, v) => s + v, 0);
-  const left = total - entered - bonus - credit;
+  const chosen = Object.keys(amt), typed = chosen.reduce((s, k) => s + (k === auto ? 0 : amt[k] || 0), 0);
+  const value = (k: string) => (k === auto ? Math.max(0, rest - typed) : amt[k] || 0);
+  const entered = chosen.reduce((s, k) => s + value(k), 0), left = total - entered - bonus;
   // Only cash can be more than the total: the rest is change.
-  const change = left < 0 && !refund ? Math.min(-left, paid[cashId] || 0) : 0, ok = left + change === 0;
-  const canOwe = !refund && online && can('sales.debt'), balance = quote?.cashback_balance ?? 0;
-  const fill = (id: string) => setAmt({ ...amt, [id]: (amt[id] || 0) + Math.max(0, left) });
+  const change = left < 0 && !refund && cashId in amt ? Math.min(-left, value(cashId)) : 0, ok = left + change === 0;
+  const canOwe = !refund && online && can('sales.debt'), balance = quote?.cashback_balance ?? 0, credit = 'debt' in amt ? value('debt') : 0;
+  const ways: Any[] = [...types.map((p: Any) => ({ id: p.id, name: t(p.name), icon: payIcon(p) })), ...(canOwe ? [{ id: 'debt', name: t('On credit'), icon: HandCoins, off: !cart.customer }] : [])];
+  // A single way still holding everything is simply swapped for the one tapped.
+  const swap = chosen.length === 1 && chosen[0] === auto;
+  const blocked = (w: Any) => w.off || w.id in amt || (!swap && rest - entered <= 0);
+  const tap = (w: Any) => {
+    if (!total || blocked(w)) return;
+    setAmt(swap ? { [w.id]: 0 } : { ...amt, ...(auto ? { [auto]: value(auto) } : {}), [w.id]: 0 }); setAuto(w.id);
+  };
+  const type = (k: string, v: number | '') => { setAmt({ ...amt, [k]: v }); if (auto === k) setAuto(''); };
+  const drop = (k: string) => { const { [k]: _, ...others } = amt; setAmt(others); if (auto === k) setAuto(''); };
+  // F1, F2, … pick the ways in the order shown.
+  const keys = useRef(tap); keys.current = tap;
+  const list = useRef(ways); list.current = ways;
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { const n = /^F([1-9]|1[01])$/.exec(e.key); const w = n && list.current[Number(n[1]) - 1]; if (w) { e.preventDefault(); keys.current(w); } };
+    addEventListener('keydown', h); return () => removeEventListener('keydown', h);
+  }, []);
   const submit = () => act(async () => {
-    const payments = Object.entries(paid).map(([id, v]) => ({ payment_type_id: id, amount: (v - (id === cashId ? change : 0)) * (refund ? -1 : 1) })).filter((p) => p.amount);
+    const payments = chosen.filter((k) => k !== 'debt').map((id) => ({ payment_type_id: id, amount: (value(id) - (id === cashId ? change : 0)) * (refund ? -1 : 1) })).filter((p) => p.amount);
     const r = await onPay({ payments, cashback: cashback || 0, gift: gift?.use ? { code: gift.code, amount: gift.use } : null, debt: credit ? { amount: credit, due_date: dueDate || null } : null });
     toast(r.number ? `${t('Receipt')} #${r.number}${change ? ` · ${t('Change')}: ${num(change)}` : ''}` : `${t('Sale saved on this device')}${change ? ` · ${t('Change')}: ${num(change)}` : ''}`);
     if (print && r.id) void get(`/sales/${r.id}`).then((o) => printReceipt(o, boot)).catch(() => toast(t('The receipt could not be printed'), true));
   });
-  const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && ok) void submit(); };
-  const until = <Field label={t('Pay back by')}><Text type="date" value={dueDate} min={localDay()} onChange={setDueDate} /></Field>;
+  const full = items.reduce((s, i) => s + Math.round(i.price * i.qty), 0), off = items.reduce((s, i) => s + Math.round(i.price * i.qty) - i.total, 0);
+  const row = (k: string, v: number, strong?: boolean) => <p className={strong ? 'strong' : ''} key={k}><span>{k}</span><span>{num(v)} UZS</span></p>;
   return (
-    <Modal title={t(refund ? 'Give back' : 'Payment')} onClose={onClose} footer={<>
-      <p className={`pay-left ${left > 0 || left + change < 0 ? 'error' : 'change'}`} role="status">{left > 0 ? `${t(refund ? 'Left to give back' : 'Left to pay')}: ${num(left)}` : left + change < 0 ? `${t('Too much')}: ${num(-left - change)}` : change > 0 ? `${t('Change')}: ${num(change)}` : ''}</p>
-      {onHold && <button className="btn big" onClick={onHold}>{t('Hold')}</button>}<button className="btn primary big" disabled={!ok || busy} onClick={submit}>{t(refund ? 'Confirm the refund' : 'Pay')}</button></>}>
-      <div className="due"><b>{num(total)}</b> <span>UZS</span></div>
-      {total > 0 && <>
-        <label className="switch"><span>{t('Mixed payment')}</span><input type="checkbox" role="switch" checked={mixed} onChange={(e) => { setMixed(e.target.checked); setOne(''); setGot(''); setAmt({}); setDebt(''); }} /></label>
-        {!mixed ? <>
-          <div className="ways">{types.map((p: Any) => { const I = payIcon(p); return <button key={p.id} aria-pressed={one === p.id} onClick={() => { setOne(p.id); setGot(''); }}><I size={22} aria-hidden />{t(p.name)}</button>; })}{canOwe && <button aria-pressed={one === 'debt'} disabled={!cart.customer} onClick={() => setOne('debt')}><HandCoins size={22} aria-hidden />{t('On credit')}</button>}</div>
-          {canOwe && !cart.customer && <p className="hint">{t('Add a customer to sell on credit.')}</p>}
-          {one === cashId && !refund && <Field label={t('Cash received')}><Money autoFocus value={got} placeholder={num(rest)} onChange={setGot} onKeyDown={enter} /></Field>}
-          {one === 'debt' && until}
-        </> : <div className="pays">{types.map((p: Any) => <div key={p.id}><button className="btn" onClick={() => fill(p.id)} disabled={left <= 0}>{t(p.name)}</button><Money aria-label={t(p.name)} value={amt[p.id] ?? ''} placeholder="0" onChange={(v) => setAmt({ ...amt, [p.id]: v })} onKeyDown={enter} /></div>)}
-          {canOwe && cart.customer && <div><button className="btn" onClick={() => setDebt((debt || 0) + Math.max(0, left))} disabled={left <= 0}>{t('On credit')}</button><Money aria-label={t('On credit')} value={debt} placeholder="0" onChange={setDebt} /></div>}{credit > 0 && until}</div>}
-      </>}
-      {!refund && total > 0 && online && <details><summary>{t('Cashback or gift card')}</summary>
-        {cart.customer && <Field label={`${t('Cashback')} (${num(balance)})`}><Money value={cashback} onChange={(v) => setCashback(v === '' ? '' : Math.min(v, balance, total - (gift?.use || 0)))} disabled={!balance} /></Field>}
-        <Field label={t('Gift card')}><div className="row"><Text value={code} onChange={(v) => { setCode(v); setGift(null); }} placeholder={t('Card code')} /><button className="btn" disabled={!code.trim() || busy} onClick={() => act(async () => { const g = await get(`/gift-cards/${encodeURIComponent(code.trim())}`); if (g.status !== 'active') throw new ApiError('This gift card is not active', 400); setGift({ ...g, use: Math.min(g.balance, Math.max(0, total - (cashback || 0) - (mixed ? entered + credit : 0))) }); })}>{t('Check')}</button></div></Field>
-        {gift && <p>{t('Balance')}: {num(gift.balance)} · {t('Will be used')}: {num(gift.use)}</p>}
-      </details>}
-      <label className="check"><input type="checkbox" checked={print} onChange={(e) => { setPrint(e.target.checked); localStorage.setItem('print', e.target.checked ? '1' : '0'); }} /><span>{t('Print the receipt')}</span></label>
+    <Modal drawer title={t(refund ? 'Give back' : 'Payment')} onClose={onClose}>
+      <div className="paygrid">
+        <aside className="cheque" aria-label={t('Receipt')}>
+          <h3>{boot.company}</h3>
+          <div><p><b>{shopName}</b></p><p>{dateTime(new Date().toISOString())}</p><p>{t('Cashier')}: {boot.user.name}</p>{cart.customer && <p>{t('Customer')}: {cart.customer.name}</p>}</div>
+          <div>{items.map((i, n) => <div key={n}><p><b>{n + 1}. {i.name}</b></p><p><span>{num(i.qty)} × {num(i.price)}</span><span>{num(i.total)} UZS</span></p></div>)}
+            {cart.returns?.items.map((i) => <p key={i.item_id}><span>{t('Return')}: {i.name}</span><span>{num(i.qty)}</span></p>)}</div>
+          <div>{off > 0 && <>{row(t('Subtotal'), full)}{row(t('Discount'), off)}</>}{row(t(refund ? 'Give back' : 'Total'), total, true)}
+            {chosen.map((k) => row(ways.find((w) => w.id === k)?.name, value(k)))}{cashback ? row(t('Cashback'), cashback) : null}{gift?.use ? row(t('Gift card'), gift.use) : null}{change > 0 && row(t('Change'), change)}</div>
+          <p className="thanks">{boot.receipt_footer || t('Thank you for your purchase!')}</p>
+        </aside>
+        <div onKeyDown={(e) => { if (e.key === 'Enter' && ok && (e.target as Element).tagName === 'INPUT') void submit(); }}>
+          <div className="paybar">
+            <button className="btn" onClick={onClose}><ChevronLeft size={18} aria-hidden />{t('Go back')}</button>
+            {onHold && <button className="btn" onClick={onHold}>{t('Hold')}</button>}<button className="btn primary" disabled={!ok || busy} onClick={submit}>{t(refund ? 'Confirm the refund' : 'Pay')}</button>
+          </div>
+          <div className="sums">
+            <div><span>{t('Total')}</span><b>{num(total)} UZS</b></div>
+            <div role="status" className={left > 0 || left + change < 0 ? 'owing' : 'settled'}><span>{left + change < 0 ? t('Too much') : change > 0 ? t('Change') : t(refund ? 'Left to give back' : 'To pay')}</span><b>{num(left + change < 0 ? -left - change : change > 0 ? change : Math.max(0, left))} UZS</b></div>
+          </div>
+          {total > 0 && <>
+            <div className="methods">{ways.map((w, n) => <button key={w.id} aria-pressed={w.id in amt} disabled={blocked(w) && !(w.id in amt)} onClick={() => tap(w)}><w.icon size={18} aria-hidden /><span>{w.name}</span>{n < 11 && <kbd>F{n + 1}</kbd>}<Plus size={18} aria-hidden /></button>)}</div>
+            {canOwe && !cart.customer && <p className="hint">{t('Add a customer to sell on credit.')}</p>}
+            {!chosen.length && <p className="hint">{t('Choose how the customer pays')}</p>}
+            <div className="tenders">{chosen.map((k) => { const name = ways.find((w) => w.id === k)?.name; return <div key={k}>
+              <header><b>{name}</b><button className="icon" aria-label={`${t('Remove')}: ${name}`} onClick={() => drop(k)}><X size={16} /></button></header>
+              <Money autoFocus onFocus={(e: any) => e.target.select()} aria-label={name} value={k === auto ? value(k) : amt[k]} placeholder="0" onChange={(v) => type(k, v)} />
+              {k === 'debt' && <Field label={t('Pay back by')}><Text type="date" value={dueDate} min={localDay()} onChange={setDueDate} /></Field>}</div>; })}</div>
+          </>}
+          {!refund && total > 0 && online && <details><summary>{t('Cashback or gift card')}</summary>
+            {cart.customer && <Field label={`${t('Cashback')} (${num(balance)})`}><Money value={cashback} onChange={(v) => setCashback(v === '' ? '' : Math.min(v, balance, total - (gift?.use || 0)))} disabled={!balance} /></Field>}
+            <Field label={t('Gift card')}><div className="row"><Text value={code} onChange={(v) => { setCode(v); setGift(null); }} placeholder={t('Card code')} /><button className="btn" disabled={!code.trim() || busy} onClick={() => act(async () => { const g = await get(`/gift-cards/${encodeURIComponent(code.trim())}`); if (g.status !== 'active') throw new ApiError('This gift card is not active', 400); setGift({ ...g, use: Math.min(g.balance, Math.max(0, total - (cashback || 0) - typed)) }); })}>{t('Check')}</button></div></Field>
+            {gift && <p>{t('Balance')}: {num(gift.balance)} · {t('Will be used')}: {num(gift.use)}</p>}
+          </details>}
+          <label className="check"><input type="checkbox" checked={print} onChange={(e) => { setPrint(e.target.checked); localStorage.setItem('print', e.target.checked ? '1' : '0'); }} /><span>{t('Print the receipt')}</span></label>
+        </div>
+      </div>
     </Modal>
   );
 }

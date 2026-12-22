@@ -6,7 +6,7 @@ import { Check, type Col, Chips, Confirm, Field, Loading, matches, Menu, Modal, 
 import { ProductForm, UNITS } from './product-form.tsx';
 import { printLabels } from './print.tsx';
 import { download } from './xlsx.ts';
-import { FIELDS } from './import.tsx';
+import { FIELDS } from './columns.ts';
 import { Filters, passes, type Filter } from './filters.tsx';
 import { BulkBar, BulkStart } from './bulk.tsx';
 

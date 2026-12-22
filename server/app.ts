@@ -218,9 +218,9 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     if (!d.id || row.name !== undefined) { row.name = String(row.name ?? '').trim(); if (!row.name) throw new AppError('Enter a name'); }
     if (l.k === 'fin_categories' && !d.id && !['income', 'expense'].includes(row.kind)) throw new AppError('Choose income or expense');
     if (l.k === 'categories' && d.id && row.parent_id) for (let p: string | null = row.parent_id; p; p = db.get('SELECT parent_id FROM categories WHERE id=?', p)?.parent_id ?? null) if (p === d.id) throw new AppError('A category cannot be inside itself');
-    if (l.k === 'brands' && db.get('SELECT 1 FROM brands WHERE name=? COLLATE NOCASE AND id<>?', row.name, d.id ?? '')) throw new AppError('This name already exists', 409);
+    if (l.k === 'brands' && db.get('SELECT 1 FROM brands WHERE fold(name)=fold(?) AND id<>?', row.name, d.id ?? '')) throw new AppError('This name already exists', 409);
     if ((l.k === 'attributes' || l.k === 'characteristics') && row.name !== undefined) {
-      if (db.get(`SELECT 1 FROM ${l.k} WHERE name=? COLLATE NOCASE AND id<>?`, row.name, d.id ?? '')) throw new AppError('This name already exists', 409);
+      if (db.get(`SELECT 1 FROM ${l.k} WHERE fold(name)=fold(?) AND id<>?`, row.name, d.id ?? '')) throw new AppError('This name already exists', 409);
       // Variations keep the property's name, so renaming it has to reach them.
       const old = l.k === 'attributes' && d.id ? db.get('SELECT name FROM attributes WHERE id=?', d.id)?.name : undefined;
       if (old && old !== row.name) for (const p of db.all('SELECT id, attributes FROM products')) { const a = json(p.attributes); if (old in a) db.update('products', p.id, { attributes: JSON.stringify(Object.fromEntries(Object.entries(a).map(([k, v]) => [k === old ? row.name : k, v]))) }); }
@@ -235,7 +235,56 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     if (l.soft) db.update(l.k, x, { deleted: 1 }); else db.run(`DELETE FROM ${l.k} WHERE id=?`, x);
     return c.json({ ok: true });
   });
+  /* ── Notifications for owners ── */
+  const owner = (c: Context<Env>) => { const u = me(c); if (!u.is_owner) throw new AppError('You do not have permission for this', 403); return u; };
+  const seen = (u: User): number => db.get('SELECT seen FROM notice_reads WHERE user_id=?', u.id)?.seen ?? 0;
+  // An owner's own actions are listed, but are not counted as news to them.
+  app.get('/api/notices/count', (c) => { const u = owner(c); return c.json({ unread: db.get('SELECT COUNT(*) n FROM notices WHERE id>? AND user_id<>?', seen(u), u.id)!.n }); });
+  app.get('/api/notices', (c) => {
+    const u = owner(c), from = seen(u);
+    return c.json({ rows: db.all(`SELECT n.id, n.kind, n.at, n.user_id, us.name user, d.number, s.name from_shop, ts.name to_shop, COALESCE(SUM(i.qty),0) units, COALESCE(SUM(i.fact_qty),0) received
+      FROM notices n JOIN documents d ON d.id=n.doc_id JOIN shops s ON s.id=d.shop_id JOIN shops ts ON ts.id=d.to_shop_id LEFT JOIN users us ON us.id=n.user_id LEFT JOIN document_items i ON i.doc_id=d.id
+      GROUP BY n.id ORDER BY n.id DESC LIMIT 100`).map(({ user_id, ...n }) => ({ ...n, unread: n.id > from && user_id !== u.id })) });
+  });
+  app.post('/api/notices/seen', async (c) => {
+    const u = owner(c), d = await body(c);
+    db.run('INSERT INTO notice_reads(user_id,seen) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET seen=MAX(seen,excluded.seen)', u.id, core.int(d.up_to, 'Notification', 0));
+    return c.json({ ok: true });
+  });
   app.get('/api/suppliers', (c) => { must(me(c), 'stock.import'); return c.json(db.all('SELECT * FROM suppliers ORDER BY name').map((s) => ({ ...s, ...core.supplierBalance(db, s.id) }))); });
+
+  /* ── What is left, per product and warehouse ── */
+  app.get('/api/stock', (c) => {
+    const u = me(c); must(u, 'stock.view'); const shops = myShops(u);
+    return c.json(db.all(`SELECT p.id || ' ' || s.id id, p.name, p.sku, p.barcode, s.id shop_id, s.name shop, COALESCE(st.qty,0) qty
+      FROM products p JOIN shops s ON s.id IN(${marks(shops)}) LEFT JOIN stock st ON st.product_id=p.id AND st.shop_id=s.id
+      WHERE p.type='product' AND p.is_variative=0 AND (p.archived=0 OR COALESCE(st.qty,0)<>0) ORDER BY p.name, s.name`, ...shops));
+  });
+
+  // What has been ordered from suppliers, what has arrived, and what is still on the way. A draft is not ordered yet.
+  app.get('/api/order-totals', (c) => {
+    const u = me(c); must(u, 'stock.view'); const shops = myShops(u);
+    return c.json(db.all(`SELECT i.product_id || ' ' || d.supplier_id id, p.name, d.supplier_id, sp.name supplier, SUM(i.qty) ordered,
+      SUM(CASE WHEN d.status='finished' THEN COALESCE(i.fact_qty,0) ELSE 0 END) received, SUM(CASE WHEN d.status='sent' THEN i.qty ELSE 0 END) coming
+      FROM document_items i JOIN documents d ON d.id=i.doc_id JOIN products p ON p.id=i.product_id JOIN suppliers sp ON sp.id=d.supplier_id
+      WHERE d.type='order' AND d.status IN('sent','finished') AND d.shop_id IN(${marks(shops)}) GROUP BY i.product_id, d.supplier_id ORDER BY p.name, sp.name`, ...shops));
+  });
+
+  /* ── The daily cash sheet ── */
+  app.get('/api/cash-days', (c) => {
+    const u = me(c); must(u, 'sales.sell'); const shop = pickShops(c)[0];
+    const all = db.all(`SELECT d.*, s.name shop, o.name opened_name, k.name closed_name, g.name signed_name FROM cash_days d JOIN shops s ON s.id=d.shop_id
+      LEFT JOIN users o ON o.id=d.opened_by LEFT JOIN users k ON k.id=d.closed_by LEFT JOIN users g ON g.id=d.signed_by WHERE d.shop_id=? ORDER BY d.date DESC LIMIT 200`, shop);
+    const at = new Date().toISOString();
+    const rows: Record<string, any>[] = all.map((d, i) => {
+      const flow = d.closed_at ? d : core.cashFlow(db, d.shop_id, d.opened_at, at), before = all[i + 1];
+      return { ...d, income: flow.income, outgo: flow.outgo, difference: d.closed_at ? d.closing - (d.opening + d.income - d.outgo) : null, gap: before?.closed_at ? d.opening - before.closing : 0 };
+    });
+    return c.json({ today: localDay(), last: rows.find((d) => d.closed_at)?.closing ?? null, rows });
+  });
+  app.post('/api/cash-days', async (c) => c.json({ id: core.openCashDay(db, me(c), await body(c), localDay()) }));
+  app.post('/api/cash-days/:id/close', async (c) => { core.closeCashDay(db, me(c), c.req.param('id'), await body(c)); return c.json({ ok: true }); });
+  app.post('/api/cash-days/:id/sign', (c) => { core.signCashDay(db, me(c), c.req.param('id')); return c.json({ ok: true }); });
 
   /* ── Warehouse documents ── */
   app.get('/api/documents', (c) => {
@@ -263,7 +312,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     const u = me(c); if (!can(u, 'sales.history')) must(u, 'sales.return');
     const r = range(c), term = (c.req.query('q') ?? '').trim();
     const num = /^#?\d{1,9}$/.test(term) ? Number(term.replace('#', '')) : null;
-    const where = num !== null ? 'o.number=?' : term ? 'o.customer_id IN (SELECT id FROM customers WHERE name LIKE ? OR phone LIKE ?)' : 'o.at>=? AND o.at<?';
+    const where = num !== null ? 'o.number=?' : term ? 'o.customer_id IN (SELECT id FROM customers WHERE fold(name) LIKE fold(?) OR phone LIKE ?)' : 'o.at>=? AND o.at<?';
     const args = num !== null ? [num] : term ? [`%${term}%`, `%${term}%`] : [dayStart(r.from), dayEnd(r.to)];
     return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt, (SELECT json_group_array(json_object('name', p.name, 'amount', x.amount)) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) pays
       FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id WHERE ${where} AND o.shop_id IN(${marks(r.shops)}) ORDER BY o.at DESC LIMIT 1000`, ...args, ...r.shops).map((o) => ({ ...o, pays: json(o.pays) })));
@@ -311,7 +360,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     return c.json(db.all(`SELECT c.*, COALESCE(o.spent,0) spent, COALESCE(o.visits,0) visits, o.last, COALESCE(d.debt,0) debt FROM customers c
       LEFT JOIN (SELECT customer_id, SUM(total) spent, SUM(type<>'RETURN') visits, MAX(at) last FROM orders GROUP BY customer_id) o ON o.customer_id=c.id
       LEFT JOIN (SELECT customer_id, SUM(amount-paid-cancelled) debt FROM debts GROUP BY customer_id) d ON d.customer_id=c.id
-      WHERE ?='' OR c.name LIKE ? OR (?<>'' AND (c.phone LIKE ? OR c.card_code=?)) ORDER BY c.created_at DESC LIMIT ?`, term, `%${term}%`, digits, `%${digits}%`, digits, Math.min(5000, Number(c.req.query('limit')) || 1000))
+      WHERE ?='' OR fold(c.name) LIKE fold(?) OR (?<>'' AND (c.phone LIKE ? OR c.card_code=?)) ORDER BY c.created_at DESC LIMIT ?`, term, `%${term}%`, digits, `%${digits}%`, digits, Math.min(5000, Number(c.req.query('limit')) || 1000))
       .map((x) => ({ ...customerOut(x), loyalty: core.customerLoyalty(db, x) })));
   });
   app.get('/api/customers/:id', (c) => {
@@ -323,10 +372,20 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
       orders: db.all('SELECT o.id,o.number,o.type,o.total,o.at,s.name shop FROM orders o JOIN shops s ON s.id=o.shop_id WHERE customer_id=? ORDER BY at DESC LIMIT 100', x.id),
       favourites: db.all("SELECT p.name, SUM(i.qty) n FROM order_items i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id WHERE o.customer_id=? AND i.kind='sale' GROUP BY p.id ORDER BY n DESC LIMIT 5", x.id),
       debts: db.all('SELECT * FROM debts WHERE customer_id=? ORDER BY at DESC', x.id).map((d) => ({ ...d, left: core.debtLeft(d) })),
+      files: db.all('SELECT id, name, at FROM customer_files WHERE customer_id=? ORDER BY at', x.id),
       notes: db.all('SELECT n.*, u.name user FROM customer_notes n LEFT JOIN users u ON u.id=n.user_id WHERE customer_id=? ORDER BY at DESC', x.id),
     });
   });
   app.post('/api/customers', async (c) => c.json({ id: core.saveCustomer(db, me(c), await body(c)) }));
+  app.post('/api/customers/:id/files', async (c) => c.json({ id: core.addCustomerFile(db, me(c), c.req.param('id'), await body(c)) }));
+  app.get('/api/customer-files/:id', (c) => {
+    must(me(c), 'customers.view');
+    const f = db.get('SELECT name, type, data FROM customer_files WHERE id=?', c.req.param('id'));
+    if (!f) throw new AppError('File not found', 404);
+    // Identity documents are never kept in a browser cache.
+    return c.body(f.data, 200, { 'Content-Type': f.type, 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  });
+  app.delete('/api/customer-files/:id', (c) => { core.removeCustomerFile(db, me(c), c.req.param('id')); return c.json({ ok: true }); });
   app.post('/api/customers/:id/notes', async (c) => { must(me(c), 'customers.edit'); const d = await body(c); if (!d.text?.trim()) throw new AppError('Write a note first'); db.insert('customer_notes', { id: id(), customer_id: c.req.param('id'), text: d.text.trim(), important: d.important ? 1 : 0, user_id: me(c).id, at: now() }); return c.json({ ok: true }); });
   app.get('/api/debts', (c) => { must(me(c), 'debts.manage'); const s = pickShops(c); return c.json(db.all(`SELECT d.*, s.name shop, c.name customer, c.phone, o.number FROM debts d JOIN shops s ON s.id=d.shop_id JOIN customers c ON c.id=d.customer_id LEFT JOIN orders o ON o.id=d.order_id WHERE d.shop_id IN(${marks(s)}) ORDER BY (d.amount-d.paid-d.cancelled)=0, d.due_date IS NULL, d.due_date`, ...s).map((d) => ({ ...d, left: core.debtLeft(d) }))); });
   app.post('/api/debts/repay', async (c) => { const d = await body(c); (d.debt_id ? core.repayDebt : core.repayAll)(db, me(c), d); return c.json({ ok: true }); });

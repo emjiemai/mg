@@ -763,6 +763,58 @@ Markup|Наценка|Ustama
 Drag photos here|Перетащите фото в эту область|Rasmlarni shu yerga tashlang
 Search a category|Название категории|Toifa nomi
 Add a category|Добавить категорию|Toifa qo‘shish
+Exchange rate: 1 USD in UZS|Курс: 1 USD в UZS|Kurs: 1 USD UZSda
+Supply prices in the file are in dollars|Цены поставки в файле указаны в долларах|Fayldagi kelish narxlari dollarda
+Passport or ID copy|Копия паспорта или ID|Pasport yoki ID nusxasi
+Add a file|Добавить файл|Fayl qo‘shish
+Photo or PDF, up to 5 MB|Фото или PDF, до 5 МБ|Rasm yoki PDF, 5 MB gacha
+Delete the file|Удалить файл|Faylni o‘chirish
+Delete the file?|Удалить файл?|Fayl o‘chirilsinmi?
+Choose a photo or a PDF|Выберите фото или PDF|Rasm yoki PDF tanlang
+The file is too large|Файл слишком большой|Fayl juda katta
+A customer can have up to 5 files|У покупателя может быть до 5 файлов|Mijozda ko‘pi bilan 5 ta fayl bo‘lishi mumkin
+File not found|Файл не найден|Fayl topilmadi
+Balances are all recorded movements.|Остатки — это все записанные движения.|Qoldiqlar — barcha qayd etilgan harakatlar.
+Cash desk|Касса|Kassa
+With series|С сериями|Seriyali
+Without series|Без серий|Seriyasiz
+Series|Серии|Seriyalar
+Series accounting|Учёт по сериям|Seriya hisobi
+Notifications|Уведомления|Bildirishnomalar
+New notifications|Новые уведомления|Yangi bildirishnomalar
+No notifications yet|Уведомлений пока нет|Hozircha bildirishnoma yo‘q
+Transfer sent|Перемещение отправлено|Ko‘chirish yuborildi
+Transfer received|Перемещение получено|Ko‘chirish qabul qilindi
+Transfer cancelled|Перемещение отменено|Ko‘chirish bekor qilindi
+Notification|Уведомление|Bildirishnoma
+All warehouses|Все склады|Barcha omborlar
+Ordered|Заказано|Buyurtma qilingan
+On the way|В пути|Yo‘lda
+Prices changed|Изменено цен|O‘zgargan narxlar
+Enter the supply price of the opening stock|Укажите закупочную цену начального остатка|Boshlang‘ich qoldiqning kelish narxini kiriting
+To pay|К оплате|To‘lanadi
+Thank you for your purchase!|Спасибо за покупку!|Xaridingiz uchun rahmat!
+Choose how the customer pays|Выберите, как платит покупатель|Mijoz qanday to‘lashini tanlang
+Day|День|Kun
+Branch|Филиал|Filial
+Payouts|Выдача|Chiqim
+Signature|Подпись|Imzo
+Sign|Подписать|Imzolash
+Not signed|Не подписано|Imzolanmagan
+Open|Открыт|Ochiq
+No days yet|Дней пока нет|Hozircha kunlar yo‘q
+Should be in the drawer|Должно быть в кассе|Kassada bo‘lishi kerak
+Cash counted at closing|Наличные при закрытии|Yopishda sanalgan naqd pul
+Cash in the drawer at opening|Наличные в кассе при открытии|Ochishda kassadagi naqd pul
+Open the day|Открыть день|Kunni ochish
+Close the day|Закрыть день|Kunni yopish
+Correct the closing|Исправить закрытие|Yopishni tuzatish
+A signed day can never be changed or reopened. Sign it?|Подписанный день нельзя изменить или открыть заново. Подписать?|Imzolangan kunni o‘zgartirib yoki qayta ochib bo‘lmaydi. Imzolansinmi?
+Close the previous day first|Сначала закройте предыдущий день|Avval oldingi kunni yoping
+This day is already opened|Этот день уже открыт|Bu kun allaqachon ochilgan
+This day is signed|Этот день подписан|Bu kun imzolangan
+Close the day first|Сначала закройте день|Avval kunni yoping
+Day not found|День не найден|Kun topilmadi
 Add field|Добавить поле|Maydon qo‘shish
 Extra field|Опциональное поле|Qo‘shimcha maydon
 For example: box number, package code, tax code. It appears on every product.|Например: номер коробки, код упаковки, ИКПУ. Появится у всех товаров.|Masalan: quti raqami, qadoq kodi, MXIK. Barcha tovarlarda chiqadi.
@@ -824,7 +876,6 @@ Main|Главное|Asosiy
 Make this the main photo|Сделать главным фото|Asosiy rasm qilish
 Delete the photo|Удалить фото|Rasmni o‘chirish
 Add photos|Добавить фото|Rasm qo‘shish
-Mixed payment|Смешанная оплата|Aralash to‘lov
 Left to give back|Осталось вернуть|Qaytarishga qoldi
 Cash received|Получено наличными|Olingan naqd pul
 Cashback or gift card|Кешбэк или подарочная карта|Keshbek yoki sovg‘a kartasi
@@ -943,7 +994,10 @@ const PATTERNS: [RegExp, string, string][] = [
   [/^SAP: (.+)$/, 'Ответ SAP: {1t}', 'SAP javobi: {1t}'],
   [/^SAP sign-in failed: (.+)$/, 'Не удалось войти в SAP: {1}', 'SAPga kirib bo‘lmadi: {1}'],
   [/^Row (\d+): (.+)$/, 'Строка {1}: {2t}', '{1}-qator: {2t}'],
+  [/^(.+) can be read in two ways\. Write (.+) or (.+)$/, '{1} можно прочитать двояко. Напишите {2} или {3}', '{1} ikki xil o‘qilishi mumkin. {2} yoki {3} deb yozing'],
+  [/^several products are called (.+), add a barcode$/, 'есть несколько товаров «{1}», добавьте штрихкод', '“{1}” nomli mahsulot bir nechta, shtrix-kod qo‘shing'],
   [/^barcode (.+) appears twice$/, 'штрихкод {1} встречается дважды', '{1} shtrix-kodi ikki marta uchraydi'],
+  [/^(.+) appears twice$/, '{1} встречается дважды', '{1} ikki marta uchraydi'],
   [/^Not enough stock: (.+) \(available (.+)\)$/, 'Не хватает на складе: {1} (доступно {2})', 'Omborda yetarli emas: {1} (mavjud {2})'],
   [/^Not enough stock: (.+)$/, 'Не хватает на складе: {1}', 'Omborda yetarli emas: {1}'],
   [/^Payment does not match: (.+) to pay, (.+) entered$/, 'Оплата не сходится: к оплате {1}, введено {2}', 'To‘lov mos emas: {1} to‘lash kerak, {2} kiritildi'],

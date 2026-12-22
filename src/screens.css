@@ -22,3 +22,43 @@ dialog.modal.full { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 
   .filter-panel:has(.two-dates) { grid-template-columns: minmax(0, 1fr); } .filter-panel:has(.two-dates) .field { grid-column: auto; }
   .pform .form.two, .duo { grid-template-columns: minmax(0, 1fr); } .radio-cards { flex-wrap: wrap; } .radio-cards button { flex: 1 1 40%; }
 }
+/* Room below the last section, so that each one can be scrolled to the top. */
+.pform section:last-of-type { min-height: calc(100dvh - 7rem); margin-bottom: 0; }
+.count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: .72rem; }
+/* Payment: the receipt beside the ways to pay. */
+.paygrid { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 2rem; align-items: start; }
+.cheque { background: #fff; border-radius: 18px; box-shadow: 0 6px 30px rgb(16 24 40 / .12); padding: 1.3rem 1.1rem; font-size: .8rem; }
+.cheque h3 { text-align: center; text-transform: uppercase; letter-spacing: .04em; font-size: 1.5rem; margin: 0 0 1rem; }
+.cheque > div { border-bottom: 1px dashed var(--line); padding-bottom: .6rem; margin-bottom: .6rem; }
+.cheque p { display: flex; justify-content: space-between; gap: .6rem; margin: .2rem 0; } .cheque p.strong { font-weight: 800; font-size: .95rem; } .cheque .thanks { justify-content: center; text-align: center; }
+.sums { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; } .sums span { display: block; font-size: .85rem; } .sums b { font-size: 1.7rem; font-variant-numeric: tabular-nums; } .sums .settled { color: var(--good); }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .5rem; margin-bottom: 1rem; }
+.methods button { display: flex; align-items: center; gap: .5rem; min-height: 46px; padding: 0 .8rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; font: inherit; cursor: pointer; }
+.methods button span { flex: 1; text-align: left; } .methods button[aria-pressed=true] { border-color: var(--accent); } .methods button:disabled { opacity: .5; cursor: default; }
+.tenders { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .7rem; margin-bottom: 1rem; } .tenders > div { border: 1px solid var(--accent); border-radius: 14px; padding: .5rem .7rem .7rem; } .tenders header { display: flex; justify-content: space-between; align-items: center; } .tenders input { text-align: center; }
+@media (max-width: 760px) { .paygrid { grid-template-columns: 1fr; } .cheque { order: 2; } .methods { grid-template-columns: 1fr 1fr; } .methods kbd { display: none; } }
+/* Payment slides in from the right and leaves a strip of the till in view. */
+dialog.modal.drawer { width: calc(100vw - 90px); max-width: calc(100vw - 90px); height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; border-radius: 40px 0 0 40px; }
+.modal.drawer > header { display: none; } .modal.drawer > .modal-body { padding: 1.4rem 1.6rem 2rem; }
+.paybar { display: flex; gap: .6rem; margin-bottom: 1.2rem; } .paybar > :first-child { margin-right: auto; }
+@media (max-width: 760px) { dialog.modal.drawer { width: 100vw; max-width: 100vw; margin: 0; border-radius: 0; } .modal.drawer > .modal-body { padding: 1rem; } }
+/* Motion: short, only to show where something came from. None for people who ask their device for less of it. */
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .icon, .methods button, .ways button, .quick button, .tabs button, aside nav a, .subnav a, .pform nav button { transition: background-color .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, opacity .18s ease, transform .12s ease; }
+  .btn:active:not(:disabled), .methods button:active:not(:disabled), .quick button:active:not(:disabled) { transform: scale(.97); }
+  dialog.modal[open]::backdrop { animation: fade-in .25s ease-out; }
+  dialog.modal.drawer[open], dialog.modal:not(.center, .full)[open] { animation: slide-in .32s cubic-bezier(.22, .9, .3, 1); }
+  dialog.modal.center[open] { animation: pop-in .2s ease-out; }
+  .view { animation: fade-in .22s ease-out; }
+  .cheque { animation: rise-in .35s .08s ease-out backwards; }
+  .tenders > div, .toast { animation: pop-in .2s ease-out; }
+  .cheque p, tbody tr, .feed li { animation: fade-in .25s ease-out; }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 760px) { dialog.modal.drawer[open], dialog.modal:not(.center, .full)[open] { animation: rise-in .28s ease-out; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes slide-in { from { transform: translateX(100%); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(16px); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(.95); } }
+.cashday { border: 1px solid var(--line); border-radius: 18px; padding: 1.1rem 1.2rem; margin-bottom: 1.2rem; } .cashday h2 { margin: 0 0 .8rem; font-size: 1.15rem; }
+.cashday form { display: flex; gap: .8rem; align-items: end; flex-wrap: wrap; } .cashday form .field { flex: 1 1 240px; margin: 0; }
+td small { display: block; }

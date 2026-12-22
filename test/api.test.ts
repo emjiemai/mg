@@ -21,7 +21,7 @@ test('whole trading day over the API, and every report agrees with it', async ()
   assert.equal((await api('POST', '/api/shops', { name: 'B' }, { origin: 'https://evil.example' })).status, 403);
   const boot = (await api('GET', '/api/boot')).data, shop = boot.shops[0].id, till = boot.cashboxes[0].id, cash = boot.payment_types[0].id;
   await api('POST', '/api/shifts/open', { cashbox_id: till, opening: 0 });
-  assert.deepEqual((await api('POST', '/api/products/import', { shop_id: shop, rows: [{ name: 'Cup', retail: '1000', supply: '400', qty: '10', category: 'Home', supplier: 'S' }] })).data, { created: 1, existing: 0, stocked: 1 });
+  assert.deepEqual((await api('POST', '/api/products/import', { shop_id: shop, rows: [{ name: 'Cup', retail: '1000', supply: '400', qty: '10', category: 'Home', supplier: 'S' }] })).data, { created: 1, existing: 0, stocked: 1, repriced: 0 });
   const cup = (await api('GET', '/api/catalog')).data.products[0];
   assert.equal(cup.qty, 10);
   const cu = (await api('POST', '/api/customers', { name: 'Ann', phone: '+998901112233' })).data.id;
@@ -150,10 +150,10 @@ test('catalog lists delete softly, renaming reaches variations, and bulk changes
   assert.deepEqual((await rows()).map((p: any) => [p.attributes, p.traits]), [[{ 'EU size': '41' }, { [field]: 'B-7' }], [{ 'EU size': '42' }, { [field]: 'B-7' }]]);
 
   assert.equal((await api('DELETE', `/api/lists/categories/${category}`, {})).status, 200);
-  assert.equal((await list('categories'))[0].deleted, 1);
+  assert.equal((await list('categories')).find((x: any) => x.id === category).deleted, 1);
   assert.equal((await rows())[0].category_id, category, 'products keep a deleted category');
   await api('POST', '/api/lists/categories', { id: category, deleted: 0 });
-  assert.equal((await list('categories'))[0].deleted, 0);
+  assert.equal((await list('categories')).find((x: any) => x.id === category).deleted, 0);
 
   const brand_id = (await api('POST', '/api/lists/brands', { name: 'Acme' })).data.id, ids = (await rows()).map((p: any) => p.id);
   assert.equal((await api('POST', '/api/products/bulk', { ids: [...ids, 'missing'], set: { brand_id } })).status, 404);
@@ -161,4 +161,93 @@ test('catalog lists delete softly, renaming reaches variations, and bulk changes
   assert.equal((await api('POST', '/api/products/bulk', { ids, set: { brand_id, archived: 1 } })).status, 200);
   assert.deepEqual((await rows()).map((p: any) => [p.brand_id, p.archived]), [[brand_id, 1], [brand_id, 1]]);
   assert.equal((await api('POST', '/api/products/bulk', { ids, set: {} })).status, 400);
+});
+
+test('owners are told about transfers by others; nobody else sees the notices', async () => {
+  const db = new Db(':memory:'), app = createApp(db), owner = client(app), keeper = client(app);
+  await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  await owner('POST', '/api/shops', { name: 'B' });
+  const boot = (await owner('GET', '/api/boot')).data, [a, b] = boot.all_shops.map((s: any) => s.id);
+  const role_id = boot.roles?.find((r: any) => r.name === 'Storekeeper')?.id ?? db.get("SELECT id FROM roles WHERE name='Storekeeper'")!.id;
+  await owner('POST', '/api/users', { name: 'K', login: 'keeper', password: 'test-password', role_id, shop_ids: [] });
+  await keeper('POST', '/api/login', { login: 'keeper', password: 'test-password' });
+  const product_id = (await owner('POST', '/api/products', { name: 'Cup', retail: 10 })).data.id;
+  const stock = (await owner('POST', '/api/documents', { type: 'import', shop_id: a, items: [{ product_id, qty: 5 }] })).data.id;
+  await owner('POST', `/api/documents/${stock}/finish`, {});
+  const doc = (await keeper('POST', '/api/documents', { type: 'transfer', shop_id: a, to_shop_id: b, items: [{ product_id, qty: 3 }] })).data.id;
+  await keeper('POST', `/api/documents/${doc}/send`, {});
+  assert.equal((await owner('GET', '/api/notices/count')).data.unread, 1);
+  const [row] = (await owner('GET', '/api/notices')).data.rows;
+  assert.deepEqual([row.kind, row.from_shop, row.to_shop, row.units, row.unread], ['sent', 'A', 'B', 3, true]);
+  await owner('POST', '/api/notices/seen', { up_to: row.id });
+  assert.equal((await owner('GET', '/api/notices/count')).data.unread, 0);
+  assert.equal((await keeper('GET', '/api/notices')).status, 403);
+});
+
+test('transfers cannot promise more than the shop has, even while still drafts', async () => {
+  const db = new Db(':memory:'), owner = client(createApp(db));
+  await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  await owner('POST', '/api/shops', { name: 'B' });
+  const [a, b] = (await owner('GET', '/api/boot')).data.all_shops.map((s: any) => s.id);
+  const product_id = (await owner('POST', '/api/products', { name: 'Cup', retail: 10 })).data.id;
+  const stock = (await owner('POST', '/api/documents', { type: 'import', shop_id: a, items: [{ product_id, qty: 170 }] })).data.id;
+  await owner('POST', `/api/documents/${stock}/finish`, {});
+  const transfer = (qty: number, id?: string) => owner('POST', '/api/documents', { id, type: 'transfer', shop_id: a, to_shop_id: b, items: [{ product_id, qty }] });
+  const first = (await transfer(100)).data.id, second = await transfer(100);
+  assert.equal(second.status, 409);
+  assert.match(second.data.error, /available 70/);
+  assert.equal((await transfer(100, first)).status, 200, 'a draft does not compete with itself');
+  assert.equal((await transfer(70)).status, 200);
+  assert.equal((await owner('POST', `/api/documents/${first}/send`, {})).status, 200);
+  assert.equal((await transfer(1)).status, 409);
+});
+
+test('leftover stock lists every product in every warehouse', async () => {
+  const owner = client(createApp(new Db(':memory:')));
+  await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  await owner('POST', '/api/shops', { name: 'B' });
+  const [a] = (await owner('GET', '/api/boot')).data.all_shops.map((s: any) => s.id);
+  const product_id = (await owner('POST', '/api/products', { name: 'Cup', retail: 10 })).data.id;
+  const stock = (await owner('POST', '/api/documents', { type: 'import', shop_id: a, items: [{ product_id, qty: 7 }] })).data.id;
+  await owner('POST', `/api/documents/${stock}/finish`, {});
+  assert.deepEqual((await owner('GET', '/api/stock')).data.map((r: any) => [r.name, r.shop, r.qty]), [['Cup', 'A', 7], ['Cup', 'B', 0]]);
+});
+
+test('order totals show what was ordered, what arrived and what is on the way', async () => {
+  const owner = client(createApp(new Db(':memory:')));
+  await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  const [shop_id] = (await owner('GET', '/api/boot')).data.all_shops.map((s: any) => s.id);
+  const supplier_id = (await owner('POST', '/api/lists/suppliers', { name: 'Garmin' })).data.id;
+  const product_id = (await owner('POST', '/api/products', { name: 'Watch', retail: 10 })).data.id;
+  const order = async (qty: number) => (await owner('POST', '/api/documents', { type: 'order', shop_id, supplier_id, items: [{ product_id, qty }] })).data.id;
+  const arrived = await order(10), waiting = await order(5);
+  await order(99); // a draft
+  for (const x of [arrived, waiting]) await owner('POST', `/api/documents/${x}/send`, {});
+  await owner('POST', `/api/documents/${arrived}/finish`, { facts: { [product_id]: 8 } });
+  const [row] = (await owner('GET', '/api/order-totals')).data;
+  assert.deepEqual([row.supplier, row.ordered, row.received, row.coming], ['Garmin', 15, 8, 5]);
+});
+
+test('a cash day is opened and closed by a seller and signed for good by the owner only', async () => {
+  const db = new Db(':memory:'), app = createApp(db), owner = client(app), seller = client(app);
+  await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
+  const boot = (await owner('GET', '/api/boot')).data, shop_id = boot.all_shops[0].id;
+  const role_id = db.get("SELECT id FROM roles WHERE name='Cashier'")!.id;
+  await owner('POST', '/api/users', { name: 'S', login: 'seller', password: 'test-password', role_id, shop_ids: [] });
+  await seller('POST', '/api/login', { login: 'seller', password: 'test-password' });
+  const day = (await seller('POST', '/api/cash-days', { shop_id, opening: 1000 })).data.id;
+  assert.equal((await seller('POST', '/api/cash-days', { shop_id, opening: 1 })).status, 409);
+  assert.equal((await owner('POST', `/api/cash-days/${day}/sign`, {})).status, 409, 'not closed yet');
+  const product_id = (await owner('POST', '/api/products', { name: 'Service', type: 'service', retail: 500 })).data.id;
+  const sale = await seller('POST', '/api/sales', { client_ref: 'r1', cashbox_id: boot.cashboxes[0].id, lines: [{ product_id, qty: 1 }], payments: [{ payment_type_id: boot.payment_types.find((p: any) => p.is_cash).id, amount: 500 }] });
+  assert.equal(sale.status, 200);
+  assert.equal((await seller('POST', `/api/cash-days/${day}/close`, { closing: 1400 })).status, 200);
+  const [row] = (await seller('GET', `/api/cash-days?shop=${shop_id}`)).data.rows;
+  assert.deepEqual([row.opening, row.income, row.outgo, row.closing, row.difference], [1000, 500, 0, 1400, -100]);
+  assert.equal((await seller('POST', `/api/cash-days/${day}/sign`, {})).status, 403);
+  assert.equal((await owner('POST', `/api/cash-days/${day}/sign`, {})).status, 200);
+  assert.equal((await seller('POST', `/api/cash-days/${day}/close`, { closing: 1500 })).status, 409);
+  assert.equal((await owner('POST', `/api/cash-days/${day}/sign`, {})).status, 409);
+  assert.throws(() => db.run('UPDATE cash_days SET closing=0 WHERE id=?', day), /signed/);
+  assert.throws(() => db.run('DELETE FROM cash_days WHERE id=?', day), /signed/);
 });
