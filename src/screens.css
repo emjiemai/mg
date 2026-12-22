@@ -62,3 +62,5 @@ dialog.modal.drawer { width: calc(100vw - 90px); max-width: calc(100vw - 90px); 
 .cashday { border: 1px solid var(--line); border-radius: 18px; padding: 1.1rem 1.2rem; margin-bottom: 1.2rem; } .cashday h2 { margin: 0 0 .8rem; font-size: 1.15rem; }
 .cashday form { display: flex; gap: .8rem; align-items: end; flex-wrap: wrap; } .cashday form .field { flex: 1 1 240px; margin: 0; }
 td small { display: block; }
+.warn { border: 2px solid var(--bad, #b42318); border-radius: 12px; color: var(--bad, #b42318); background: #fef3f2; padding: .7rem .9rem; font-weight: 700; margin: .8rem 0 0; }
+.cashleft { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; border-radius: 18px; background: var(--card); border: 2px solid var(--accent); padding: .9rem 1.2rem; margin-bottom: 1rem; } .cashleft b { font-size: 1.8rem; font-variant-numeric: tabular-nums; }

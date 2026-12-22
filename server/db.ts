@@ -80,7 +80,7 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ['products', 'sap_code', 'TEXT'], ['products', 'vat', 'REAL'], ['products', 'traits', "TEXT NOT NULL DEFAULT '{}'"], ['categories', 'deleted', 'INTEGER NOT NULL DEFAULT 0'], ['brands', 'deleted', 'INTEGER NOT NULL DEFAULT 0'], ['shops', 'sap_code', 'TEXT'], ['shops', 'sap_customer', 'TEXT'], ['cashboxes', 'sap_account', 'TEXT'], ['payment_types', 'sap_account', 'TEXT'],
   ['suppliers', 'sap_code', 'TEXT'], ['customers', 'sap_code', 'TEXT'], ['fin_categories', 'sap_account', 'TEXT'],
   ['order_items', 'vat_rate', 'REAL'], ['order_items', 'vat', 'INTEGER NOT NULL DEFAULT 0'], ['orders', 'cashback_back', 'INTEGER NOT NULL DEFAULT 0'],
-  ['products', 'series', 'INTEGER NOT NULL DEFAULT 0'],
+  ['products', 'series', 'INTEGER NOT NULL DEFAULT 0'], ['cash_days', 'takings', 'TEXT'],
 ];
 
 export class Db {

@@ -241,9 +241,12 @@ test('a cash day is opened and closed by a seller and signed for good by the own
   const product_id = (await owner('POST', '/api/products', { name: 'Service', type: 'service', retail: 500 })).data.id;
   const sale = await seller('POST', '/api/sales', { client_ref: 'r1', cashbox_id: boot.cashboxes[0].id, lines: [{ product_id, qty: 1 }], payments: [{ payment_type_id: boot.payment_types.find((p: any) => p.is_cash).id, amount: 500 }] });
   assert.equal(sale.status, 200);
+  const card = boot.payment_types.find((p: any) => !p.is_cash);
+  await seller('POST', '/api/sales', { client_ref: 'r2', cashbox_id: boot.cashboxes[0].id, lines: [{ product_id, qty: 1 }], payments: [{ payment_type_id: card.id, amount: 500 }] });
   assert.equal((await seller('POST', `/api/cash-days/${day}/close`, { closing: 1400 })).status, 200);
   const [row] = (await seller('GET', `/api/cash-days?shop=${shop_id}`)).data.rows;
   assert.deepEqual([row.opening, row.income, row.outgo, row.closing, row.difference], [1000, 500, 0, 1400, -100]);
+  assert.deepEqual(row.takings.map((x: any) => x.amount), [500, 500], 'cards count as income, not as cash in the drawer');
   assert.equal((await seller('POST', `/api/cash-days/${day}/sign`, {})).status, 403);
   assert.equal((await owner('POST', `/api/cash-days/${day}/sign`, {})).status, 200);
   assert.equal((await seller('POST', `/api/cash-days/${day}/close`, { closing: 1500 })).status, 409);

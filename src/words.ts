@@ -815,6 +815,19 @@ This day is already opened|Этот день уже открыт|Bu kun allaqach
 This day is signed|Этот день подписан|Bu kun imzolangan
 Close the day first|Сначала закройте день|Avval kunni yoping
 Day not found|День не найден|Kun topilmadi
+Cash in|Поступления|Kirim
+Opened at|Открыто|Ochildi
+Closed at|Закрыто|Yopildi
+Managed by|Менеджер|Menejer
+At opening|При открытии|Ochishda
+Left in the cash desk|Остаток в кассе|Kassada qoldi
+By way of paying|По способам оплаты|To‘lov usullari bo‘yicha
+Cash income|Наличные поступления|Naqd tushum
+Cashless income|Безналичные поступления|Naqdsiz tushum
+not in the drawer|не в кассе|kassada emas
+Warning: the cash does not match.|Внимание: наличные не сходятся.|Diqqat: naqd pul to‘g‘ri kelmayapti.
+Should be|Должно быть|Bo‘lishi kerak
+Save anyway?|Всё равно сохранить?|Baribir saqlansinmi?
 Add field|Добавить поле|Maydon qo‘shish
 Extra field|Опциональное поле|Qo‘shimcha maydon
 For example: box number, package code, tax code. It appears on every product.|Например: номер коробки, код упаковки, ИКПУ. Появится у всех товаров.|Masalan: quti raqami, qadoq kodi, MXIK. Barcha tovarlarda chiqadi.

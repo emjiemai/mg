@@ -278,7 +278,8 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     const at = new Date().toISOString();
     const rows: Record<string, any>[] = all.map((d, i) => {
       const flow = d.closed_at ? d : core.cashFlow(db, d.shop_id, d.opened_at, at), before = all[i + 1];
-      return { ...d, income: flow.income, outgo: flow.outgo, difference: d.closed_at ? d.closing - (d.opening + d.income - d.outgo) : null, gap: before?.closed_at ? d.opening - before.closing : 0 };
+      const received = d.takings ? JSON.parse(d.takings) : core.takings(db, d.shop_id, d.opened_at, d.closed_at ?? at);
+      return { ...d, takings: received, income: flow.income, outgo: flow.outgo, difference: d.closed_at ? d.closing - (d.opening + d.income - d.outgo) : null, gap: before?.closed_at ? d.opening - before.closing : 0 };
     });
     return c.json({ today: localDay(), last: rows.find((d) => d.closed_at)?.closing ?? null, rows });
   });

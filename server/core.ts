@@ -385,6 +385,11 @@ export function cashFlow(db: Db, shop: string, from: string, to: string): { inco
   return db.get(`SELECT COALESCE(SUM(MAX(o.amount,0)),0) income, COALESCE(SUM(MAX(-o.amount,0)),0) outgo FROM cash_ops o JOIN payment_types t ON t.id=o.payment_type_id JOIN cashboxes c ON c.id=o.cashbox_id
     WHERE t.is_cash=1 AND c.shop_id=? AND o.at>=? AND o.at<=?`, shop, from, to) as { income: number; outgo: number };
 }
+/** Everything received in that time, by every way of paying. */
+export function takings(db: Db, shop: string, from: string, to: string): { name: string; amount: number }[] {
+  return db.all(`SELECT t.name, SUM(o.amount) amount FROM cash_ops o JOIN payment_types t ON t.id=o.payment_type_id JOIN cashboxes c ON c.id=o.cashbox_id
+    WHERE o.amount>0 AND c.shop_id=? AND o.at>=? AND o.at<=? GROUP BY t.id ORDER BY t.sort`, shop, from, to) as { name: string; amount: number }[];
+}
 export function openCashDay(db: Db, u: User, d: Row, date: string): string {
   must(u, 'sales.sell'); need(d.shop_id && db.get('SELECT 1 FROM shops WHERE id=?', d.shop_id), 'Choose a shop'); mustShop(u, d.shop_id);
   const opening = int(d.opening, 'Counted cash');
@@ -407,7 +412,7 @@ export function closeCashDay(db: Db, u: User, dayId: string, d: Row) {
     mustShop(u, day.shop_id);
     if (day.signed_at) throw new AppError('This day is signed', 409);
     const at = now();
-    db.update('cash_days', dayId, { closing, ...cashFlow(db, day.shop_id, day.opened_at, at), closed_by: u.id, closed_at: at });
+    db.update('cash_days', dayId, { closing, takings: JSON.stringify(takings(db, day.shop_id, day.opened_at, at)), ...cashFlow(db, day.shop_id, day.opened_at, at), closed_by: u.id, closed_at: at });
     db.audit(u.id, 'cash_day.close', `${day.date}: ${closing}`);
   });
 }
