@@ -3,7 +3,7 @@ import { ArrowDownWideNarrow, ChevronLeft, ChevronRight, Download, Image as Imag
 import { t } from './i18n.ts';
 import { ApiError, get, num, post, type Any } from './lib.ts';
 
-export type App = { boot: Any; reload: () => Promise<void>; shop: string; setShop: (s: string) => void; can: (p: string) => boolean; toast: (m: string, bad?: boolean) => void; wait: (m: string | null) => void; done: (title: string, detail?: string) => void; online: boolean; go: (path: string) => void };
+export type App = { boot: Any; reload: () => Promise<void>; shop: string; setShop: (s: string) => void; can: (p: string) => boolean; toast: (m: string, bad?: boolean) => void; wait: (m: string | null) => void; done: (title: string, detail?: string, warn?: boolean) => void; online: boolean; go: (path: string) => void };
 export const Ctx = createContext<App>(null as any);
 export const useApp = () => useContext(Ctx);
 
@@ -103,6 +103,12 @@ export function ShopChips({ value, onChange }: { value: string; onChange: (v: st
   const { boot } = useApp();
   return boot.shops.length > 1 ? <Chips label={t('Shop')} value={value} onChange={onChange} items={[['', t('All shops')], ...boot.shops.map((s: Any) => [s.id, s.name])] as any} /> : null;
 }
+/** The lines of the card shown after saving, and whether it is a full success. "Successful" is said only when SAP, if used, has the record too. */
+export const outcome = (sap: Any | null | undefined): { warn: boolean; lines: string[] } =>
+  !sap || sap.status === 'skipped' ? { warn: false, lines: [t('The operation was successful')] }
+    : sap.status === 'done' ? { warn: false, lines: [t('The operation was successful'), t('Recorded in SAP')] }
+    : sap.status === 'failed' ? { warn: true, lines: [t('Saved here, but SAP did not accept it'), t(sap.error ?? '')] }
+    : { warn: true, lines: [t('Saved here, but not in SAP yet. It will be sent by itself.')] };
 export const Photo = ({ id }: { id?: string | null }) => <span className="photo">{id ? <img src={`/api/photos/${id}/thumb`} alt="" loading="lazy" /> : <ImageIcon size={18} aria-hidden />}</span>;
 
 /** Splits rows into pages. A reload with the same rows keeps the page; other rows start from the first. */

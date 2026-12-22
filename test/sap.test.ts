@@ -59,6 +59,16 @@ test('paying again and again for one receipt gives SAP one invoice and one payme
   assert.deepEqual([x.fake.docs.Invoices!.length, x.fake.docs.IncomingPayments!.length], [1, 1]);
   assert.equal(c.stockQty(x.db, p, x.s), 9);
 });
+test('the answer to a sale says whether SAP has it', async () => {
+  const x = setup(), good = x.add('Shirt', 1000, 'S1'), bare = x.add('No code', 1000, null);
+  const app = createApp(x.db, { sap: x.sap }), call = async (path: string, body: unknown, cookie = '') => app.request(`http://localhost${path}`, { method: 'POST', headers: { host: 'localhost', 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+  const cookie = (await call('/api/login', { login: 'o', password: 'test-password' })).headers.get('set-cookie')!.split(';')[0]!;
+  const sell = async (product_id: string) => ((await (await call('/api/sales', { client_ref: `a${++n}`, cashbox_id: x.box, lines: [{ product_id, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: 1000 }] }, cookie)).json()) as any).sap;
+  assert.equal((await sell(good)).status, 'done');
+  assert.deepEqual(await sell(bare), { status: 'failed', error: 'No SAP code for product: No code' });
+  x.fake.down = true; assert.equal((await sell(good)).status, 'waiting'); x.fake.down = false;
+  x.db.setSetting('sap_on', '0'); assert.equal(await sell(good), null);
+});
 test('credit sale, repayment and return: SAP is left with the same debt', async () => {
   const x = setup(), p = x.add('Coat', 1000, 'S1'), who = c.saveCustomer(x.db, x.u, { name: 'Ann', phone: '+998901112233' });
   const o = x.sell({ customer_id: who, lines: [{ product_id: p, qty: 3 }], payments: [{ payment_type_id: x.cash, amount: 500 }], debt: { amount: 2500, due_date: '2030-01-01' } });

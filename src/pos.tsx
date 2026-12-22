@@ -3,7 +3,7 @@ import { Banknote, ChevronLeft, CreditCard, HandCoins, History, MessageSquarePlu
 import { priceCart, typedOnly, type Manual, type Promo } from '../shared/pricing.ts';
 import { t } from './i18n.ts';
 import { ApiError, dateTime, del, enqueue, get, load, localDay, num, post, q3, qs, store, uuid, type Any } from './lib.ts';
-import { Confirm, Empty, Field, Loading, matches, Modal, Money, Photo, Qty, ScanButton, Scanner, Select, Tabs, Text, useAct, useApp, words } from './ui.tsx';
+import { Confirm, Empty, Field, Loading, matches, Modal, Money, Photo, Qty, ScanButton, Scanner, Select, Tabs, Text, useAct, useApp, words, outcome } from './ui.tsx';
 import { CustomerForm } from './customers.tsx';
 import { printReceipt } from './print.tsx';
 
@@ -142,7 +142,7 @@ export function Pos() {
       {dlg === 'pay' && due !== null && <Pay due={due} cart={cart} quote={quote} shopName={boot.all_shops.find((x: Any) => x.id === shop)?.name ?? ''} items={lines.map((l, i) => ({ name: by.get(l.product_id)!.name, price: by.get(l.product_id)!.retail, qty: Number(l.qty) || 0, total: local.lines[i]!.total }))} onClose={() => setDlg(null)} onHold={lines.length && !cart.returns && online ? () => setDlg('hold') : undefined} onPay={async (pay) => {
         const body = { ...saleBody(), ...pay };
         const finish = () => { setCart(newCart()); setDlg(null); void refresh(); setTimeout(() => box.current?.focus(), 50); };
-        try { const r = await post('/sales', body); finish(); return { id: r.id, number: r.number }; }
+        try { const r = await post('/sales', body); finish(); return { id: r.id, number: r.number, sap: r.sap }; }
         catch (e) {
           if (!(e as ApiError).offline || cart.returns || pay.cashback || pay.gift || pay.debt) throw e;
           await enqueue({ sale: { ...body, lines: body.lines.map((l) => ({ ...l, price: by.get(l.product_id)!.retail })), offline: { at: new Date().toISOString() } }, user_id: boot.user.id, total: due });
@@ -211,7 +211,7 @@ const payIcon = (p: Any) => (p.is_cash ? Banknote : /click|payme|uzum|apelsin|qr
  * The receipt on the left, the ways to pay on the right. A tap adds a way holding what is left to pay;
  * type a part of it, tap a second way, and the rest goes there.
  */
-function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { due: number; cart: Cart; quote: Any | null; shopName: string; items: Any[]; onPay: (p: Any) => Promise<{ id: string | null; number: number | null }>; onHold?: () => void; onClose: () => void }) {
+function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { due: number; cart: Cart; quote: Any | null; shopName: string; items: Any[]; onPay: (p: Any) => Promise<{ id: string | null; number: number | null; sap?: Any | null }>; onHold?: () => void; onClose: () => void }) {
   const { boot, can, toast, done, online } = useApp(), types = boot.payment_types.filter((p: Any) => p.active), refund = due < 0, total = Math.abs(due);
   const [amt, setAmt] = useState<Record<string, number | ''>>({}), [cashback, setCashback] = useState<number | ''>(''), [gift, setGift] = useState<Any | null>(null), [code, setCode] = useState(''), [dueDate, setDueDate] = useState(''), [print, setPrint] = useState(localStorage.getItem('print') !== '0');
   // The way that was given "the rest" keeps following it until its own sum is typed.
@@ -244,7 +244,9 @@ function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { du
   const submit = () => act(async () => {
     const payments = chosen.filter((k) => k !== 'debt').map((id) => ({ payment_type_id: id, amount: (value(id) - (id === cashId ? change : 0)) * (refund ? -1 : 1) })).filter((p) => p.amount);
     const r = await onPay({ payments, cashback: cashback || 0, gift: gift?.use ? { code: gift.code, amount: gift.use } : null, debt: credit ? { amount: credit, due_date: dueDate || null } : null });
-    done(t(!r.number ? 'Sale saved on this device' : refund ? 'Refund recorded' : 'Payment received'), [r.number && t('The operation was successful'), r.number && `${t('Receipt')} #${r.number}`, change && `${t('Change')}: ${num(change)} UZS`].filter(Boolean).join('\n'));
+    const saved = outcome(r.sap), paid = change ? [`${t('Change')}: ${num(change)} UZS`] : [];
+    if (r.number) done(t(refund ? 'Refund recorded' : 'Payment received'), [...saved.lines, `${t('Receipt')} #${r.number}`, ...paid].join('\n'), saved.warn);
+    else done(t('Sale saved on this device'), [t('There is no connection. It will be sent by itself.'), ...paid].join('\n'), true);
     // The print window stops the page, so the success card is let in first.
     if (print && r.id) void Promise.all([get(`/sales/${r.id}`), new Promise((ok) => setTimeout(ok, 900))]).then(([o]) => printReceipt(o, boot)).catch(() => toast(t('The receipt could not be printed'), true));
   }, undefined, refund ? 'Recording the refund…' : 'Processing the payment…');

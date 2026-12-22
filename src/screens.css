@@ -76,3 +76,4 @@ td small { display: block; }
 @keyframes draw { from { stroke-dashoffset: 180; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: no-preference) { .done:popover-open { animation: pop-in .22s ease-out; } .done circle, .done path { stroke-dasharray: 180; animation: draw .5s ease-out backwards; } .done path { animation-delay: .25s; } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+.done { max-width: min(460px, calc(100vw - 32px)); } .done .unsure svg { stroke: #d98200; }

@@ -303,12 +303,18 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     if (!shops.includes(d.shop_id) && !shops.includes(d.to_shop_id)) throw new AppError('You have no access to this shop', 403);
     return c.json({ ...d, items: db.all('SELECT i.*, p.name, p.barcode, p.unit, p.divisible FROM document_items i JOIN products p ON p.id=i.product_id WHERE doc_id=? ORDER BY i.rowid', d.id) });
   });
+  /** What became of a record in SAP, so nobody is told "successful" too early. Waits a few seconds; the queue goes on by itself after that. Null when nothing is sent to SAP. */
+  const inSap = async (kind: 'sale' | 'stock', ref: string) => {
+    const row = () => db.get('SELECT status, error FROM sap_queue WHERE kind=? AND ref_id=? ORDER BY id DESC LIMIT 1', kind, ref) ?? null;
+    if (row()?.status === 'waiting') { let id; await Promise.race([sap.drain().catch(console.error), new Promise((ok) => { id = setTimeout(ok, 5000); })]); clearTimeout(id); }
+    return row();
+  };
   app.post('/api/documents', async (c) => c.json({ id: core.saveDocument(db, me(c), await body(c)) }));
-  app.post('/api/documents/:id/:action', async (c) => { const d = await body(c); core.advanceDocument(db, me(c), c.req.param('id'), c.req.param('action') as any, d.facts ?? {}); return c.json({ ok: true }); });
+  app.post('/api/documents/:id/:action', async (c) => { const d = await body(c); core.advanceDocument(db, me(c), c.req.param('id'), c.req.param('action') as any, d.facts ?? {}); return c.json({ ok: true, sap: await inSap('stock', c.req.param('id')) }); });
 
   /* ── Till ── */
   app.post('/api/sales/quote', async (c) => c.json(core.quoteSale(db, me(c), await body(c))));
-  app.post('/api/sales', async (c) => c.json(core.createSale(db, me(c), await body(c))));
+  app.post('/api/sales', async (c) => { const r = core.createSale(db, me(c), await body(c)); return c.json({ ...r, sap: await inSap('sale', r.id) }); });
   app.get('/api/sales', (c) => {
     const u = me(c); if (!can(u, 'sales.history')) must(u, 'sales.return');
     const r = range(c), term = (c.req.query('q') ?? '').trim();

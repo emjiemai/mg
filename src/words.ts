@@ -383,6 +383,11 @@ Supply price|Закупочная цена|Kelish narxi
 Please wait. There is no need to press again.|Подождите. Нажимать ещё раз не нужно.|Biroz kuting. Qayta bosish shart emas.
 Processing the payment…|Проводим оплату…|To‘lov amalga oshirilmoqda…
 Recording the refund…|Записываем возврат…|Qaytarish yozilmoqda…
+Recorded in SAP|Записано в SAP|SAPga yozildi
+Saved here, but SAP did not accept it|Здесь сохранено, но SAP не принял|Bu yerda saqlandi, lekin SAP qabul qilmadi
+Saved here, but not in SAP yet. It will be sent by itself.|Здесь сохранено, но в SAP ещё нет. Отправится само.|Bu yerda saqlandi, lekin hali SAPda yo‘q. O‘zi yuboriladi.
+There is no connection. It will be sent by itself.|Нет связи. Отправится само.|Aloqa yo‘q. O‘zi yuboriladi.
+Not everything was saved:|Сохранилось не всё:|Hammasi saqlanmadi:
 The operation was successful|Операция прошла успешно|Amaliyot muvaffaqiyatli bajarildi
 Payment received|Оплата принята|To‘lov qabul qilindi
 Refund recorded|Возврат записан|Qaytarish yozildi

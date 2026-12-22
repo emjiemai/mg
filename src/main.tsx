@@ -74,10 +74,10 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
   const toastBox = useRef<HTMLDivElement>(null);
   useEffect(() => { const b = toastBox.current; if (!b) return; if (b.matches(':popover-open')) b.hidePopover(); if (toasts.length) b.showPopover(); }, [toasts]);
   // While something is being saved, nothing behind this can be pressed. The success card lets the cashier go on at once.
-  const waitBox = useRef<HTMLDialogElement>(null), doneBox = useRef<HTMLDivElement>(null), [waitText, setWaitText] = useState(''), [okay, setOkay] = useState<{ id: number; title: string; detail?: string } | null>(null);
+  const waitBox = useRef<HTMLDialogElement>(null), doneBox = useRef<HTMLDivElement>(null), [waitText, setWaitText] = useState(''), [okay, setOkay] = useState<{ id: number; title: string; detail?: string; warn?: boolean } | null>(null);
   const wait = useCallback((m: string | null) => { const d = waitBox.current; if (m) setWaitText(m); if (m && d && !d.open) d.showModal(); else if (!m) d?.close(); }, []);
-  const done = useCallback((title: string, detail?: string) => { wait(null); setOkay({ id: Date.now(), title, detail }); }, [wait]);
-  useEffect(() => { const b = doneBox.current; if (!okay || !b) return; b.showPopover(); const id = setTimeout(() => setOkay(null), 2800); return () => { clearTimeout(id); if (b.matches(':popover-open')) b.hidePopover(); }; }, [okay]);
+  const done = useCallback((title: string, detail?: string, warn?: boolean) => { wait(null); setOkay({ id: Date.now(), title, detail, warn }); }, [wait]);
+  useEffect(() => { const b = doneBox.current; if (!okay || !b) return; b.showPopover(); const id = setTimeout(() => setOkay(null), okay.warn ? 7000 : 2800); return () => { clearTimeout(id); if (b.matches(':popover-open')) b.hidePopover(); }; }, [okay]);
   const toast = useCallback((m: string, bad?: boolean) => { const id = ++n.current; setToasts((x) => [...x.slice(-2), { id, m, bad }]); setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), bad ? 7000 : 3500); }, []);
   const go = useCallback((p: string) => { location.hash = `/${p}`; }, []);
   useEffect(() => { const h = () => { setPath(location.hash.slice(2)); setMore(false); }; addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
@@ -153,7 +153,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
         <p>{t('They are saved on this device and are sent automatically when the connection returns.')}</p>
         <ul className="plain">{waiting.map((q) => <li key={q.sale.client_ref}><b>{q.total.toLocaleString('ru-RU')}</b> <small>{new Date(q.sale.offline.at).toLocaleString('ru-RU')}</small>{q.error && <p className="error">{t(q.error)}</p>}{q.user_id !== boot.user.id && <p className="error">{t('Made by another employee, who must sign in to send it.')}</p>}</li>)}</ul></Modal>}
       <dialog className="working" ref={waitBox} aria-labelledby="wait-text" onCancel={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === 'Escape') e.preventDefault(); }}><i className="spinner" aria-hidden /><b id="wait-text">{waitText}</b><span>{t('Please wait. There is no need to press again.')}</span></dialog>
-      <div className="done" ref={doneBox} popover="manual" role="status">{okay && <div key={okay.id}><svg viewBox="0 0 64 64" aria-hidden><circle cx="32" cy="32" r="28" /><path d="M20 33 L29 42 L45 24" /></svg><b>{okay.title}</b>{okay.detail && <span>{okay.detail}</span>}</div>}</div>
+      <div className="done" ref={doneBox} popover="manual" role="status">{okay && <div key={okay.id} className={okay.warn ? 'unsure' : ''}><svg viewBox="0 0 64 64" aria-hidden><circle cx="32" cy="32" r="28" /><path d={okay.warn ? 'M32 18 L32 35 M32 45 L32 45.5' : 'M20 33 L29 42 L45 24'} /></svg><b>{okay.title}</b>{okay.detail && <span>{okay.detail}</span>}</div>}</div>
       <div className="toasts" ref={toastBox} popover="manual" role="status" aria-live="polite">{toasts.map((x) => <div key={x.id} className={x.bad ? 'toast bad' : 'toast'}>{x.m}</div>)}</div>
     </Ctx.Provider>
   );

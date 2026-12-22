@@ -3,7 +3,7 @@ import { CircleCheck, Circle, ImageUp, Plus, Star, Trash2, X } from 'lucide-reac
 import './screens.css';
 import { t } from './i18n.ts';
 import { dateTime, del, num, post, readPhoto, uuid, type Any, type NewPhoto } from './lib.ts';
-import { Check, Field, Loading, Modal, Money, Pager, ProductSearch, Qty, SearchBox, Select, Table, Text, useAct, useApp, useLoad, usePages, words } from './ui.tsx';
+import { Check, Field, Loading, Modal, Money, Pager, ProductSearch, Qty, SearchBox, Select, Table, Text, outcome, useAct, useApp, useLoad, usePages, words } from './ui.tsx';
 
 export const UNITS = ['pcs', 'kg', 'g', 'm', 'l', 'pack'];
 
@@ -48,14 +48,16 @@ export function ProductForm({ initial, products, onClose, onSaved, onChanged }: 
     if (isNew && vary) { send.is_variative = 1; send.barcode = ''; send.variations = combos.map((attributes) => ({ attributes })); }
     const r = await post('/products', send);
     // The product is already saved, so a photo or a quantity that fails must not keep the form open and create it twice.
-    for (const p of fresh) await post(`/products/${r.id}/photos`, p).catch((e) => toast(t(e.message), true));
+    const wrong: string[] = []; let sap: Any | null = null;
+    for (const p of fresh) await post(`/products/${r.id}/photos`, p).catch((e) => wrong.push(`${t('Photo')}: ${t(e.message)}`));
     // Opening stock is an ordinary import, so it has a document, a history and reaches SAP like any other.
     if (stocks) for (const s of boot.shops) if (Number(opening[s.id]) > 0) {
-      try { const doc = await post('/documents', { type: 'import', shop_id: s.id, comment: `${t('Opening stock')}: ${d.name}`, items: [{ product_id: r.id, qty: opening[s.id], retail: send.retail }] }); await post(`/documents/${doc.id}/finish`, {}); }
-      catch (e) { toast(`${s.name}: ${t((e as Error).message)}`, true); }
+      try { const doc = await post('/documents', { type: 'import', shop_id: s.id, comment: `${t('Opening stock')}: ${d.name}`, items: [{ product_id: r.id, qty: opening[s.id], retail: send.retail }] }); const f = await post(`/documents/${doc.id}/finish`, {}); if (!sap || sap.status === 'done') sap = f.sap; }
+      catch (e) { wrong.push(`${t('Quantity')}, ${s.name}: ${t((e as Error).message)}`); }
     }
     await onSaved(r.id);
-    done(t(isNew ? 'Product created' : 'Saved'), `${t('The operation was successful')}\n${String(d.name).trim()}`);
+    const saved = outcome(sap);
+    done(t(isNew ? 'Product created' : 'Saved'), [String(d.name).trim(), ...(wrong.length ? [t('Not everything was saved:'), ...wrong] : saved.lines)].join('\n'), wrong.length > 0 || saved.warn);
   }, undefined, 'Saving the product…');
   const pick = (files: FileList | null) => act(async () => {
     const list = await Promise.all([...(files ?? [])].map(readPhoto));
