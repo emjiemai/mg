@@ -45,7 +45,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .shell > aside { position: sticky; top: 0; height: 100dvh; background: var(--side); display: flex; flex-direction: column; }
 .side-head { display: flex; align-items: center; justify-content: space-between; gap: .4rem; padding: 1.5rem .8rem 1.4rem 1.4rem; }
 .brand { display: flex; align-items: center; gap: .6rem; font-weight: 750; font-size: 1.05rem; padding: 0 .4rem; } .mark { width: 28px; height: 28px; flex: none; }
-aside .brand { padding: 0; gap: .65rem; } aside .brand .mark { width: 30px; height: 30px; } aside .brand b { letter-spacing: .28em; font-weight: 800; }
+aside .brand { padding: 0; gap: .65rem; } aside .brand .mark { width: 30px; height: 30px; } aside .brand b { font-size: 1.2rem; font-weight: 800; white-space: nowrap; }
 .side-toggle { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 0; border-radius: 10px; background: none; color: var(--muted); } .side-toggle:hover { background: var(--press); color: var(--ink); }
 .shell > aside select.shop { width: auto; margin: 0 .8rem .6rem; background: var(--card); }
 .shell > aside nav { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 0 .8rem; }
