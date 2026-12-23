@@ -317,8 +317,11 @@ Built in for this company (`PAYMENTS` in `server/core.ts`), and editable in Sett
 | Cash | Abay 50210, Minor 50220 |
 | Cash 999 | Abay 50211, Minor 50221 |
 | Humo | not named yet |
+| Bank transfer | never sent: accounting enters it by hand |
 
 EMG pos's own SAP sending books each payment to its account. For Admin Bot, every payment in `GET /api/sales` (`pays`) and `GET /api/sales/:id` (`payments`) carries `sap_account`; the bot has to use it.
+
+A receipt paid by bank transfer, fully or in part, is not sent to SAP at all, and neither are its returns and debt repayments. In the sales API such receipts have `sap_by_hand: 1`; **Admin Bot has to skip them**.
 
 ### Open questions for accounting
 

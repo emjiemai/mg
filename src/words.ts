@@ -582,6 +582,10 @@ Cancelled by returns|Списано возвратами|Qaytarish bilan yopilga
 Item|Статья|Modda
 Owner|Владелец|Egasi
 Manager|Управляющий|Menejer
+Bank transfer|Перечисление|Perechisleniye
+SAP by hand|В SAP вручную|SAPga qo‘lda
+Not sent to SAP|Не отправляется в SAP|SAPga yuborilmaydi
+Not sent to SAP. Enter it there by hand.|В SAP не отправлено. Внесите вручную.|SAPga yuborilmadi. Qo‘lda kiriting.
 Cash 999|Наличные 999|Naqd 999
 Cash|Наличные|Naqd
 Other income|Прочий приход|Boshqa kirim

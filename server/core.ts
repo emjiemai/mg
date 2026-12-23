@@ -391,16 +391,22 @@ function branchAccounts(db: Db) {
 /** The SAP account of a payment, for a query with payment_types p and cashboxes b. The account of a till is for ordinary cash only. */
 export const ACCOUNT_OF = `COALESCE((SELECT account FROM shop_accounts WHERE shop_id=b.shop_id AND payment_type_id=p.id),
   CASE WHEN COALESCE(b.sap_account,'')<>'' AND p.id=(SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1) THEN b.sap_account ELSE p.sap_account END)`;
+/** Paid by bank transfer: accounting enters the whole receipt in SAP by hand. So are later returns of it, or the two would not fit together. For a query with orders o. */
+export const BY_HAND = `EXISTS(WITH RECURSIVE up(id) AS (SELECT o.id UNION SELECT y.parent_id FROM orders y JOIN up ON y.id=up.id WHERE y.parent_id IS NOT NULL)
+  SELECT 1 FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id IN(SELECT id FROM up) AND x.kind IN('sale','return') AND p.manual=1)`;
+const isManual = (db: Db, type: string) => !!db.get('SELECT 1 FROM payment_types WHERE id=? AND manual=1', type);
 /** Adds them once. After that they can be changed in Settings, and a restart leaves those changes alone. */
 export function companyPayments(db: Db) {
   db.tx(() => {
-    if (db.setting('company_payments') === '2') return;
-    PAYMENTS.forEach(([name, account], sort) => {
+    const had = Number(db.setting('company_payments')) || 0;
+    if (had >= 3) return;
+    if (had < 2) PAYMENTS.forEach(([name, account], sort) => {
       const x = db.get('SELECT id FROM payment_types WHERE fold(name)=fold(?)', name), row = { sort, ...(account ? { sap_account: account } : {}) };
       if (x) db.update('payment_types', x.id, row); else db.insert('payment_types', { id: id(), name, is_cash: name.startsWith('Cash') ? 1 : 0, ...row });
     });
-    branchAccounts(db);
-    db.setSetting('company_payments', '2');
+    if (had < 2) branchAccounts(db);
+    db.insert('payment_types', { id: id(), name: 'Bank transfer', manual: 1, sort: PAYMENTS.length });
+    db.setSetting('company_payments', '3');
   });
 }
 export const cashType = (db: Db) => db.get('SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1')!.id as string;
@@ -480,10 +486,11 @@ export function endShift(db: Db, u: User, d: Row) {
     return { id: s.id, expected, counted, difference: counted - expected };
   });
 }
-function cashOp(db: Db, u: User, o: Row) {
+function cashOp(db: Db, u: User, o: Row, otherType = '') {
   const x = db.insert('cash_ops', { id: id(), shift_id: openShift(db, o.cashbox_id)?.id ?? null, user_id: u.id, at: now(), comment: '', ...o });
   // Money of a sale goes to SAP with the sale. A move between tills is one record there, made from its first half.
-  if (!['sale', 'return', 'transfer_in'].includes(x.kind)) db.toSap(x.kind === 'debt_repay' ? 'repay' : 'cash', x.id, `${x.kind} ${x.amount}`, db.get('SELECT shop_id FROM cashboxes WHERE id=?', x.cashbox_id)!.shop_id, u.id);
+  if (!['sale', 'return', 'transfer_in'].includes(x.kind)) db.toSap(x.kind === 'debt_repay' ? 'repay' : 'cash', x.id, `${x.kind} ${x.amount}`, db.get('SELECT shop_id FROM cashboxes WHERE id=?', x.cashbox_id)!.shop_id, u.id, isManual(db, x.payment_type_id) || isManual(db, otherType)
+    || (x.kind === 'debt_repay' && !!db.get(`SELECT 1 FROM debts d JOIN orders o ON o.id=d.order_id WHERE d.id=? AND ${BY_HAND}`, x.ref_id)));
   return x.id;
 }
 export function moneyOperation(db: Db, u: User, d: Row) {
@@ -505,7 +512,7 @@ export function moneyOperation(db: Db, u: User, d: Row) {
         const to = d.to_payment_type_id || d.payment_type_id, ref = id();
         payType(db, to);
         need(d.to_cashbox_id !== d.cashbox_id || to !== d.payment_type_id, 'Choose a different destination');
-        cashOp(db, u, { ...base, kind: 'transfer_out', amount: -amount, ref_id: ref });
+        cashOp(db, u, { ...base, kind: 'transfer_out', amount: -amount, ref_id: ref }, to);
         cashOp(db, u, { ...base, kind: 'transfer_in', amount, cashbox_id: d.to_cashbox_id, payment_type_id: to, ref_id: ref }); break;
       }
       default: throw new AppError('Unknown operation');
@@ -774,7 +781,7 @@ export function createSale(db: Db, u: User, d: SaleIn) {
       db.insert('gift_uses', { id: id(), card_id: g.id, order_id: order, amount: gift });
     }
     if (debt) db.insert('debts', { id: id(), customer_id: customer!.id, order_id: order, shop_id: shop, amount: debt, due_date: d.debt!.due_date || null, at });
-    db.toSap('sale', order, `${type} #${number}`, shop, u.id);
+    db.toSap('sale', order, `${type} #${number}`, shop, u.id, !!db.get(`SELECT 1 FROM orders o WHERE o.id=? AND ${BY_HAND}`, order));
     return { id: order, number, duplicate: false };
   });
 }

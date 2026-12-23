@@ -312,7 +312,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
   const inSap = async (kind: 'sale' | 'stock', ref: string) => {
     const row = () => db.get('SELECT status, error FROM sap_queue WHERE kind=? AND ref_id=? ORDER BY id DESC LIMIT 1', kind, ref) ?? null;
     if (row()?.status === 'waiting') { let id; await Promise.race([sap.drain().catch(console.error), new Promise((ok) => { id = setTimeout(ok, 5000); })]); clearTimeout(id); }
-    return row();
+    return kind === 'sale' && db.get(`SELECT 1 FROM orders o WHERE o.id=? AND ${core.BY_HAND}`, ref) ? { status: 'skipped' } : row();
   };
   app.post('/api/documents', async (c) => c.json({ id: core.saveDocument(db, me(c), await body(c)) }));
   app.post('/api/documents/:id/:action', async (c) => { const d = await body(c); core.advanceDocument(db, me(c), c.req.param('id'), c.req.param('action') as any, d.facts ?? {}); return c.json({ ok: true, sap: await inSap('stock', c.req.param('id')) }); });
@@ -327,12 +327,12 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     const num = /^#?\d{1,9}$/.test(term) ? Number(term.replace('#', '')) : null;
     const where = num !== null ? 'o.number=?' : term ? 'o.customer_id IN (SELECT id FROM customers WHERE fold(name) LIKE fold(?) OR phone LIKE ?)' : 'o.at>=? AND o.at<?';
     const args = num !== null ? [num] : term ? [`%${term}%`, `%${term}%`] : [dayStart(r.from), dayEnd(r.to)];
-    return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, vu.name void_name, (SELECT number FROM orders v WHERE v.void_order=o.id) undoes, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt, (SELECT json_group_array(json_object('name', p.name, 'amount', x.amount, 'sap_account', ${core.ACCOUNT_OF})) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.ref_id=o.id) pays
+    return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, vu.name void_name, (SELECT number FROM orders v WHERE v.void_order=o.id) undoes, ${core.BY_HAND} sap_by_hand, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt, (SELECT json_group_array(json_object('name', p.name, 'amount', x.amount, 'sap_account', ${core.ACCOUNT_OF})) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.ref_id=o.id) pays
       FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id LEFT JOIN users vu ON vu.id=o.void_by WHERE ${where} AND o.shop_id IN(${marks(r.shops)}) ORDER BY o.at DESC LIMIT 1000`, ...args, ...r.shops).map((o) => ({ ...o, pays: json(o.pays) })));
   });
   app.get('/api/sales/:id', (c) => {
     const u = me(c);
-    const o = db.get('SELECT o.*, s.name shop, s.address shop_address, s.phone shop_phone, u.name cashier, cu.name customer, cu.phone customer_phone, vu.name void_name, (SELECT number FROM orders v WHERE v.void_order=o.id) undoes FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id LEFT JOIN users vu ON vu.id=o.void_by WHERE o.id=?', c.req.param('id'));
+    const o = db.get(`SELECT o.*, s.name shop, s.address shop_address, s.phone shop_phone, u.name cashier, cu.name customer, cu.phone customer_phone, vu.name void_name, (SELECT number FROM orders v WHERE v.void_order=o.id) undoes, ${core.BY_HAND} sap_by_hand FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id LEFT JOIN users vu ON vu.id=o.void_by WHERE o.id=?`, c.req.param('id'));
     if (!o) throw new AppError('Receipt not found', 404);
     mustShop(u, o.shop_id);
     if (o.cashier_id !== u.id && !can(u, 'sales.history')) must(u, 'sales.return');

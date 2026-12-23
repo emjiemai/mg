@@ -83,7 +83,7 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ['suppliers', 'sap_code', 'TEXT'], ['customers', 'sap_code', 'TEXT'], ['fin_categories', 'sap_account', 'TEXT'],
   ['order_items', 'vat_rate', 'REAL'], ['order_items', 'vat', 'INTEGER NOT NULL DEFAULT 0'], ['orders', 'cashback_back', 'INTEGER NOT NULL DEFAULT 0'],
   ['products', 'series', 'INTEGER NOT NULL DEFAULT 0'], ['cash_days', 'takings', 'TEXT'],
-  ['orders', 'void_at', 'TEXT'], ['orders', 'void_by', 'TEXT'], ['orders', 'void_reason', 'TEXT'], ['orders', 'void_order', 'TEXT'],
+  ['orders', 'void_at', 'TEXT'], ['orders', 'void_by', 'TEXT'], ['orders', 'void_reason', 'TEXT'], ['orders', 'void_order', 'TEXT'], ['payment_types', 'manual', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 export class Db {
@@ -132,8 +132,8 @@ export class Db {
   setting(key: string, fallback = ''): string { return this.get('SELECT value FROM settings WHERE key=?', key)?.value ?? fallback; }
   setSetting(key: string, value: string) { this.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value); }
   /** Marks a record to be sent to SAP. Called inside the transaction that makes the record. */
-  toSap(kind: 'sale' | 'repay' | 'cash' | 'shift' | 'stock', ref: string, label: string, shop: string, user: string) {
-    if (this.setting('sap_on') === '1') this.insert('sap_queue', { kind, ref_id: ref, label, shop_id: shop, user_id: user, created_at: now() });
+  toSap(kind: 'sale' | 'repay' | 'cash' | 'shift' | 'stock', ref: string, label: string, shop: string, user: string, byHand = false) {
+    if (this.setting('sap_on') === '1') this.insert('sap_queue', { kind, ref_id: ref, label, shop_id: shop, user_id: user, created_at: now(), status: byHand ? 'skipped' : 'waiting' });
   }
   audit(user: string | null, action: string, detail = '') { this.insert('audit', { user_id: user, action, detail, at: now() }); }
 }

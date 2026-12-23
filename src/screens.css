@@ -79,3 +79,4 @@ td small { display: block; }
 .done { max-width: min(460px, calc(100vw - 32px)); } .done .unsure svg { stroke: #d98200; }
 .sale-cards .void b { text-decoration: line-through; opacity: .6; } .badge.VOID { background: #fde4e2; color: #8f1d17; }
 .void-note { margin: .6rem 0; padding: .8rem 1rem; border-radius: 14px; background: #fde4e2; color: #8f1d17; } .void-note p { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.badge.BY_HAND { background: #fff0d6; color: #6f4300; }

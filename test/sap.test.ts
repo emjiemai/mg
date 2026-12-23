@@ -115,6 +115,25 @@ test('a return or an exchange needs a comment from the seller', () => {
   const r = x.sell({ ...back, comment: 'Broken', payments: [{ payment_type_id: x.cash, amount: -1000 }] });
   assert.equal(x.db.get('SELECT comment FROM orders WHERE id=?', r.id)!.comment, 'Broken');
 });
+test('nothing paid by bank transfer goes to SAP, nor what follows from it', async () => {
+  const x = setup(), db = x.db, p = x.add('Watch', 1000, 'S1'), bank = db.get("SELECT id FROM payment_types WHERE name='Bank transfer'")!.id;
+  await x.send(); const before = JSON.stringify(x.fake.docs), rows = () => db.all('SELECT kind, status FROM sap_queue ORDER BY id').slice(1).map((r) => `${r.kind} ${r.status}`);
+  const a = x.sell({ lines: [{ product_id: p, qty: 2 }], payments: [{ payment_type_id: bank, amount: 2000 }] });
+  x.sell({ returns: [{ item_id: x.items(a.id)[0]!, qty: 1 }], comment: 'Broken', payments: [{ payment_type_id: x.cash, amount: -1000 }] });
+  const b = x.sell({ lines: [{ product_id: p, qty: 1 }], payments: [{ payment_type_id: bank, amount: 400 }, { payment_type_id: x.cash, amount: 600 }] });
+  c.voidSale(db, x.u, b.id, { reason: 'Mistake' });
+  const cu = c.saveCustomer(db, x.u, { name: 'Ali', phone: '+998901112233' }), o = x.sell({ customer_id: cu, lines: [{ product_id: p, qty: 1 }], payments: [{ payment_type_id: bank, amount: 500 }], debt: { amount: 500 } });
+  c.repayDebt(db, x.u, { debt_id: db.get('SELECT id FROM debts WHERE order_id=?', o.id)!.id, cashbox_id: x.box, payment_type_id: x.cash, amount: 500 });
+  c.moneyOperation(db, x.u, { kind: 'transfer', cashbox_id: x.box, to_cashbox_id: x.box, payment_type_id: x.cash, to_payment_type_id: bank, amount: 100 });
+  await x.send();
+  assert.deepEqual(rows(), ['sale skipped', 'sale skipped', 'sale skipped', 'sale skipped', 'sale skipped', 'repay skipped', 'cash skipped']); assert.equal(JSON.stringify(x.fake.docs), before);
+  const app = createApp(db, { sap: x.sap }), call = async (method: string, path: string, body?: unknown, cookie = '') => app.request(`http://localhost${path}`, { method, headers: { host: 'localhost', 'content-type': 'application/json', cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const cookie = (await call('POST', '/api/login', { login: 'o', password: 'test-password' })).headers.get('set-cookie')!.split(';')[0]!;
+  const cash = x.sell({ lines: [{ product_id: p, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: 1000 }] }), list = (await (await call('GET', '/api/sales', undefined, cookie)).json()) as any[];
+  assert.deepEqual(list.filter((s) => !s.sap_by_hand).map((s) => s.id), [cash.id]);
+  assert.equal(((await (await call('GET', `/api/sales/${a.id}`, undefined, cookie)).json()) as any).sap_by_hand, 1);
+  await x.send(); assert.equal(x.fake.docs.Invoices!.length, 1);
+});
 test('cash and Cash 999 go to the accounts of their own branch', async () => {
   const x = setup(), db = x.db, p = x.add('Watch', 1000, 'S1'), nine = db.get("SELECT id, is_cash FROM payment_types WHERE name='Cash 999'")!; assert.equal(nine.is_cash, 1);
   const names: Record<string, string> = {};
@@ -138,9 +157,13 @@ test('an older shop gets the payment types once, and later changes stay', () => 
   db.run('DELETE FROM shop_accounts'); c.companyPayments(db);
   const branch = () => db.all('SELECT s.name || \' \' || p.name || \' \' || a.account x FROM shop_accounts a JOIN shops s ON s.id=a.shop_id JOIN payment_types p ON p.id=a.payment_type_id ORDER BY a.account').map((r) => r.x);
   assert.deepEqual(branch(), ['Abay Cash 50210', 'Abay Cash 999 50211', 'Minor Cash 50220', 'Minor Cash 999 50221']);
-  assert.deepEqual(db.all('SELECT name, sap_account FROM payment_types ORDER BY sort').map((t) => [t.name, t.sap_account ?? undefined]), c.PAYMENTS.map(([n, a]) => [n, a]));
+  assert.deepEqual(db.all('SELECT name, sap_account FROM payment_types ORDER BY sort').map((t) => [t.name, t.sap_account ?? undefined]), [...c.PAYMENTS.map(([n, a]) => [n, a]), ['Bank transfer', undefined]]);
   assert.equal(db.get("SELECT id FROM payment_types WHERE name='Uzcard'")!.id, x.card);
   db.run("UPDATE payment_types SET sap_account='1' WHERE name='Visa'"); db.run("DELETE FROM payment_types WHERE name='Paynet'"); c.companyPayments(db);
+  assert.equal(db.get("SELECT sap_account a FROM payment_types WHERE name='Visa'")!.a, '1'); assert.equal(db.get("SELECT 1 FROM payment_types WHERE name='Paynet'"), undefined);
+  // The live shop already had the others, and what was changed there stays.
+  db.run("DELETE FROM payment_types WHERE name='Bank transfer'"); db.setSetting('company_payments', '2'); c.companyPayments(db); c.companyPayments(db);
+  assert.equal(db.get("SELECT COUNT(*) n FROM payment_types WHERE name='Bank transfer' AND manual=1")!.n, 1);
   assert.equal(db.get("SELECT sap_account a FROM payment_types WHERE name='Visa'")!.a, '1'); assert.equal(db.get("SELECT 1 FROM payment_types WHERE name='Paynet'"), undefined);
 });
 test('credit sale, repayment and return: SAP is left with the same debt', async () => {

@@ -105,7 +105,8 @@ export function ShopChips({ value, onChange }: { value: string; onChange: (v: st
 }
 /** The lines of the card shown after saving, and whether it is a full success. "Successful" is said only when SAP, if used, has the record too. */
 export const outcome = (sap: Any | null | undefined): { warn: boolean; lines: string[] } =>
-  !sap || sap.status === 'skipped' ? { warn: false, lines: [t('The operation was successful')] }
+  !sap ? { warn: false, lines: [t('The operation was successful')] }
+    : sap.status === 'skipped' ? { warn: false, lines: [t('The operation was successful'), t('Not sent to SAP. Enter it there by hand.')] }
     : sap.status === 'done' ? { warn: false, lines: [t('The operation was successful'), t('Recorded in SAP')] }
     : sap.status === 'failed' ? { warn: true, lines: [t('Saved here, but SAP did not accept it'), t(sap.error ?? '')] }
     : { warn: true, lines: [t('Saved here, but not in SAP yet. It will be sent by itself.')] };
@@ -189,7 +190,7 @@ export function useCatalog() {
   return { products: (r.data?.products ?? []) as Any[], promos: r.data?.promos ?? [], error: r.error, ready: !!r.data && r.data.shop === shop, reload: r.reload };
 }
 const qsShop = (s: string) => `?shop=${encodeURIComponent(s)}`;
-export const STATUS: Record<string, string> = { draft: 'Draft', sent: 'Sent', finished: 'Finished', cancelled: 'Cancelled', VOID: 'Cancelled sale', SALE: 'Sale', RETURN: 'Return', EXCHANGE: 'Exchange', new: 'Not sold yet', active: 'Active', used: 'Used' };
+export const STATUS: Record<string, string> = { draft: 'Draft', sent: 'Sent', finished: 'Finished', cancelled: 'Cancelled', VOID: 'Cancelled sale', BY_HAND: 'SAP by hand', SALE: 'Sale', RETURN: 'Return', EXCHANGE: 'Exchange', new: 'Not sold yet', active: 'Active', used: 'Used' };
 export const Badge = ({ s }: { s: string }) => <span className={`badge ${s}`}>{t(STATUS[s] ?? s)}</span>;
 
 /** A button that opens a short list of actions. */
