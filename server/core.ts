@@ -48,7 +48,7 @@ export function setup(db: Db, d: { company: string; shop: string; name: string; 
     const user = id();
     db.insert('users', { id: user, name: d.name.trim(), login: d.login.trim(), pass: hashPassword(d.password), role_id: owner, created_at: now() });
     createShop(db, { name: d.shop });
-    ['Cash', 'Uzcard', 'Humo', 'Click', 'Payme'].forEach((name, i) => db.insert('payment_types', { id: id(), name, is_cash: i === 0 ? 1 : 0, sort: i }));
+    companyPayments(db);
     for (const [name, kind] of [['Other income', 'income'], ['Rent', 'expense'], ['Salaries', 'expense'], ['Utilities', 'expense'], ['Advertising', 'expense'], ['Other expense', 'expense']]) db.insert('fin_categories', { id: id(), name, kind });
     db.insert('loyalty', { id: id(), name: 'Standard cashback', kind: 'cashback', tiers: JSON.stringify([{ from: 0, percent: 1 }]), is_default: 1 });
     for (const name of CATEGORIES) byName(db, 'categories', name);
@@ -65,6 +65,7 @@ export function createShop(db: Db, d: Row) {
     db.insert('cashboxes', { id: id(), shop_id: s, name: 'Till 1' });
     // A new shop starts with the prices the other shops already use.
     db.run('INSERT INTO prices(product_id,shop_id,supply,retail) SELECT product_id,?,MAX(supply),MAX(retail) FROM prices GROUP BY product_id', s);
+    branchAccounts(db);
   });
   return s;
 }
@@ -376,6 +377,32 @@ export function advanceDocument(db: Db, u: User, docId: string, action: 'send' |
 
 export const openShift = (db: Db, cashbox: string) => db.get('SELECT * FROM shifts WHERE cashbox_id=? AND closed_at IS NULL', cashbox);
 export const cashbox = (db: Db, u: User, c: string) => { const r = c && db.get('SELECT * FROM cashboxes WHERE id=?', c); if (!r) throw new AppError('Choose a till', 404); mustShop(u, r.shop_id); return r; };
+/** The company's ways to pay, in the order of the till, and the SAP account each one goes to. No account: accounting has not named one yet. */
+export const PAYMENTS: [name: string, account?: string][] = [
+  ['Cash'], ['Cash 999'], ['Uzcard', '57221'], ['Humo'], ['Visa', '57223'], ['Mastercard', '57204'], ['Unionpay', '57209'], ['Click', '57225'], ['Payme', '57206'], ['Paynet', '57208'], ['Uzum pay', '57227'],
+];
+/** Cash lies in the branch, so there every branch has its own account. */
+const BRANCHES: Record<string, Record<string, string>> = { Abay: { Cash: '50210', 'Cash 999': '50211' }, Minor: { Cash: '50220', 'Cash 999': '50221' } };
+/** Fills in what is missing and never replaces what was typed in Settings. */
+function branchAccounts(db: Db) {
+  for (const [shop, list] of Object.entries(BRANCHES)) for (const [type, account] of Object.entries(list))
+    db.run('INSERT OR IGNORE INTO shop_accounts(shop_id,payment_type_id,account) SELECT s.id, p.id, ? FROM shops s, payment_types p WHERE fold(trim(s.name))=fold(?) AND p.name=?', account, shop, type);
+}
+/** The SAP account of a payment, for a query with payment_types p and cashboxes b. The account of a till is for ordinary cash only. */
+export const ACCOUNT_OF = `COALESCE((SELECT account FROM shop_accounts WHERE shop_id=b.shop_id AND payment_type_id=p.id),
+  CASE WHEN COALESCE(b.sap_account,'')<>'' AND p.id=(SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1) THEN b.sap_account ELSE p.sap_account END)`;
+/** Adds them once. After that they can be changed in Settings, and a restart leaves those changes alone. */
+export function companyPayments(db: Db) {
+  db.tx(() => {
+    if (db.setting('company_payments') === '2') return;
+    PAYMENTS.forEach(([name, account], sort) => {
+      const x = db.get('SELECT id FROM payment_types WHERE fold(name)=fold(?)', name), row = { sort, ...(account ? { sap_account: account } : {}) };
+      if (x) db.update('payment_types', x.id, row); else db.insert('payment_types', { id: id(), name, is_cash: name.startsWith('Cash') ? 1 : 0, ...row });
+    });
+    branchAccounts(db);
+    db.setSetting('company_payments', '2');
+  });
+}
 export const cashType = (db: Db) => db.get('SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1')!.id as string;
 const payType = (db: Db, p: string) => need(p && db.get('SELECT 1 FROM payment_types WHERE id=?', p), 'Choose a payment type');
 export function shiftCash(db: Db, s: Row): number {
@@ -675,6 +702,7 @@ export function createSale(db: Db, u: User, d: SaleIn) {
     const lines = d.lines ?? [];
     need(lines.length || d.returns?.length, 'The receipt is empty');
     if (lines.length) must(u, 'sales.sell');
+    if (d.returns?.length) need(String(d.comment ?? '').trim(), 'Write why the goods are coming back');
     const offline = d.offline ?? null;
     if (offline) need(!Number.isNaN(Date.parse(offline.at)) && Date.parse(offline.at) <= Date.now() + 60_000 && !d.returns?.length && !d.cashback && !d.gift && !d.debt, 'This sale cannot be made offline');
     const at = offline ? new Date(offline.at).toISOString() : now();
@@ -748,6 +776,30 @@ export function createSale(db: Db, u: User, d: SaleIn) {
     if (debt) db.insert('debts', { id: id(), customer_id: customer!.id, order_id: order, shop_id: shop, amount: debt, due_date: d.debt!.due_date || null, at });
     db.toSap('sale', order, `${type} #${number}`, shop, u.id);
     return { id: order, number, duplicate: false };
+  });
+}
+
+/** A wrong sale is not deleted. It stays with who cancelled it and why, and a full return dated today takes back its goods and money, so finished days do not change. */
+export function voidSale(db: Db, u: User, orderId: string, d: Row) {
+  must(u, 'sales.return');
+  const reason = String(d.reason ?? '').trim().slice(0, 500);
+  need(reason, 'Write the reason');
+  return db.tx(() => {
+    const o = db.get('SELECT * FROM orders WHERE id=?', orderId);
+    if (!o) throw new AppError('Receipt not found', 404);
+    mustShop(u, o.shop_id);
+    if (o.void_at) throw new AppError('This sale is already cancelled', 409);
+    need(o.type === 'SALE', 'Only a sale can be cancelled');
+    const items = db.all("SELECT id, qty, returned_qty FROM order_items WHERE order_id=? AND kind='sale'", o.id), returns = items.map((i) => ({ item_id: i.id as string, qty: i.qty as number }));
+    need(!items.some((i) => i.returned_qty > 0), 'Some goods of this sale were already returned. Return the rest instead');
+    // The money goes back the way it came. What was paid by gift card, or repaid on a debt later, goes back in cash, as in any return.
+    const pays = db.all("SELECT payment_type_id, SUM(amount) amount FROM cash_ops WHERE ref_id=? AND kind='sale' GROUP BY payment_type_id ORDER BY rowid", o.id) as { payment_type_id: string; amount: number }[];
+    const rest = planReturn(db, u, returns)!.money - pays.reduce((s, p) => s + p.amount, 0);
+    if (rest) { const cash = cashType(db), p = pays.find((x) => x.payment_type_id === cash); if (p) p.amount += rest; else pays.push({ payment_type_id: cash, amount: rest }); }
+    const back = createSale(db, u, { client_ref: `void:${o.id}`, cashbox_id: o.cashbox_id, lines: [], returns, payments: pays.map((p) => ({ ...p, amount: -p.amount })), comment: reason });
+    db.update('orders', o.id, { void_at: now(), void_by: u.id, void_reason: reason, void_order: back.id });
+    db.audit(u.id, 'sale.cancel', `#${o.number}: ${reason}`);
+    return back;
   });
 }
 

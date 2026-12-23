@@ -383,6 +383,25 @@ Supply price|Закупочная цена|Kelish narxi
 Please wait. There is no need to press again.|Подождите. Нажимать ещё раз не нужно.|Biroz kuting. Qayta bosish shart emas.
 Processing the payment…|Проводим оплату…|To‘lov amalga oshirilmoqda…
 Recording the refund…|Записываем возврат…|Qaytarish yozilmoqda…
+Cancel the sale|Отменить продажу|Sotuvni bekor qilish
+Cancelled sale|Отменена|Bekor qilingan
+Cancels receipt|Отмена чека|Bekor qilingan chek
+Sale cancelled|Продажа отменена|Sotuv bekor qilindi
+This sale is cancelled|Эта продажа отменена|Bu sotuv bekor qilingan
+This sale is already cancelled|Эта продажа уже отменена|Bu sotuv allaqachon bekor qilingan
+A sale cannot be deleted|Продажу нельзя удалить|Sotuvni o‘chirib bo‘lmaydi
+Only a sale can be cancelled|Отменить можно только продажу|Faqat sotuvni bekor qilish mumkin
+Cancelled sales|Отменённые продажи|Bekor qilingan sotuvlar
+Why are the goods coming back?|Почему товар возвращают?|Tovar nega qaytarilyapti?
+Write why the goods are coming back|Напишите, почему товар возвращают|Tovar nega qaytarilayotganini yozing
+Write the reason|Напишите причину|Sababini yozing
+Why is this sale wrong?|Что не так с этой продажей?|Bu sotuv nega noto‘g‘ri?
+Some goods of this sale were already returned. Return the rest instead|Часть товаров уже вернули. Оформите возврат остальных|Tovarlarning bir qismi qaytarilgan. Qolganini qaytarish orqali rasmiylashtiring
+The sale stays in the history. Its goods go back to stock and its money goes back to the customer. This cannot be undone.|Продажа останется в истории. Товары вернутся на склад, деньги — покупателю. Отменить это нельзя.|Sotuv tarixda qoladi. Tovarlar omborga, pul mijozga qaytadi. Buni ortga qaytarib bo‘lmaydi.
+Who|Кто|Kim
+Cancelling the sale…|Отменяем продажу…|Sotuv bekor qilinmoqda…
+SAP account|Счёт в SAP|SAP hisob raqami
+Money paid this way goes to this account in SAP|Деньги с этой оплаты идут на этот счёт в SAP|Shu usulda to‘langan pul SAPda shu hisobga tushadi
 Recorded in SAP|Записано в SAP|SAPga yozildi
 Saved here, but SAP did not accept it|Здесь сохранено, но SAP не принял|Bu yerda saqlandi, lekin SAP qabul qilmadi
 Saved here, but not in SAP yet. It will be sent by itself.|Здесь сохранено, но в SAP ещё нет. Отправится само.|Bu yerda saqlandi, lekin hali SAPda yo‘q. O‘zi yuboriladi.
@@ -563,6 +582,7 @@ Cancelled by returns|Списано возвратами|Qaytarish bilan yopilga
 Item|Статья|Modda
 Owner|Владелец|Egasi
 Manager|Управляющий|Menejer
+Cash 999|Наличные 999|Naqd 999
 Cash|Наличные|Naqd
 Other income|Прочий приход|Boshqa kirim
 Rent|Аренда|Ijara

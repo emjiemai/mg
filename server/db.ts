@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS cashboxes(id TEXT PRIMARY KEY, shop_id TEXT NOT NULL 
 CREATE TABLE IF NOT EXISTS shifts(id TEXT PRIMARY KEY, cashbox_id TEXT NOT NULL REFERENCES cashboxes(id), opened_by TEXT NOT NULL, opened_at TEXT NOT NULL, opening INTEGER NOT NULL, closed_by TEXT, closed_at TEXT, expected INTEGER, counted INTEGER);
 CREATE UNIQUE INDEX IF NOT EXISTS shifts_one_open ON shifts(cashbox_id) WHERE closed_at IS NULL;
 CREATE TABLE IF NOT EXISTS payment_types(id TEXT PRIMARY KEY, name TEXT NOT NULL, is_cash INTEGER DEFAULT 0, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0);
+-- Where a shop keeps this money in SAP, when it is not the account of the payment type itself.
+CREATE TABLE IF NOT EXISTS shop_accounts(shop_id TEXT NOT NULL REFERENCES shops(id) ON DELETE CASCADE, payment_type_id TEXT NOT NULL REFERENCES payment_types(id) ON DELETE CASCADE, account TEXT NOT NULL, PRIMARY KEY(shop_id, payment_type_id));
 CREATE TABLE IF NOT EXISTS loyalty(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, tiers TEXT NOT NULL, is_default INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE, birth_date TEXT, gender TEXT DEFAULT '', address TEXT DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', card_code TEXT UNIQUE, loyalty_id TEXT REFERENCES loyalty(id), cashback INTEGER NOT NULL DEFAULT 0, shop_id TEXT, created_at TEXT NOT NULL);
 -- Transfers the owner is told about, and how far each owner has read.
@@ -81,6 +83,7 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ['suppliers', 'sap_code', 'TEXT'], ['customers', 'sap_code', 'TEXT'], ['fin_categories', 'sap_account', 'TEXT'],
   ['order_items', 'vat_rate', 'REAL'], ['order_items', 'vat', 'INTEGER NOT NULL DEFAULT 0'], ['orders', 'cashback_back', 'INTEGER NOT NULL DEFAULT 0'],
   ['products', 'series', 'INTEGER NOT NULL DEFAULT 0'], ['cash_days', 'takings', 'TEXT'],
+  ['orders', 'void_at', 'TEXT'], ['orders', 'void_by', 'TEXT'], ['orders', 'void_reason', 'TEXT'], ['orders', 'void_order', 'TEXT'],
 ];
 
 export class Db {
@@ -94,6 +97,11 @@ export class Db {
     this.raw.function('fold', { deterministic: true }, (s) => (s == null ? null : String(s).toLowerCase()));
     this.raw.exec(SCHEMA);
     for (const [t, c, type] of COLUMNS) if (!this.all(`PRAGMA table_info(${t})`).some((x) => x.name === c)) this.raw.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
+    // A sale is never deleted, only cancelled, and what was written then stays as it is.
+    this.raw.exec(`CREATE TRIGGER IF NOT EXISTS orders_stay BEFORE DELETE ON orders BEGIN SELECT RAISE(ABORT, 'A sale cannot be deleted'); END;
+      CREATE TRIGGER IF NOT EXISTS order_items_stay BEFORE DELETE ON order_items BEGIN SELECT RAISE(ABORT, 'A sale cannot be deleted'); END;
+      CREATE TRIGGER IF NOT EXISTS sale_money_stays BEFORE DELETE ON cash_ops WHEN OLD.kind IN('sale','return') BEGIN SELECT RAISE(ABORT, 'A sale cannot be deleted'); END;
+      CREATE TRIGGER IF NOT EXISTS orders_void_keep BEFORE UPDATE OF void_at, void_by, void_reason, void_order ON orders WHEN OLD.void_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'This sale is already cancelled'); END;`);
     // Variations made before attributes had their own list.
     this.raw.exec("INSERT INTO attributes(id,name) SELECT lower(hex(randomblob(16))), k FROM (SELECT DISTINCT j.key k FROM products p, json_each(p.attributes) j WHERE json_valid(p.attributes)) WHERE k NOT IN (SELECT name FROM attributes)");
     this.raw.exec("CREATE UNIQUE INDEX IF NOT EXISTS products_sap ON products(sap_code) WHERE sap_code IS NOT NULL AND sap_code <> ''");

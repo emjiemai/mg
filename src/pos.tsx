@@ -76,7 +76,7 @@ export function Pos() {
   if (!till) return <Empty>{t('This shop has no till. Add one in Settings.')}</Empty>;
 
   const count = q3(lines.reduce((s, l) => s + (Number(l.qty) || 0), 0));
-  const canPay = (lines.length > 0 || !!cart.returns) && !badQty && !short.length && !quoteErr && due !== null && (!online || !!quote);
+  const canPay = (lines.length > 0 || !!cart.returns) && !(cart.returns && !cart.comment.trim()) && !badQty && !short.length && !quoteErr && due !== null && (!online || !!quote);
   const holding = lines.length > 0 && !cart.returns;
   const pick = (p: Any) => { add(p); setQ(''); box.current?.focus(); };
   const rebateType = cart.manual?.type ?? 'percent';
@@ -100,7 +100,7 @@ export function Pos() {
         <div className="cart-head"><h1>{t('Cart')}</h1><span className="count">{num(count)}</span>{(lines.length > 0 || cart.returns) && <button className="btn" onClick={() => setDlg('clear')}><Trash2 size={16} aria-hidden />{t('Clear')}</button>}</div>
         <div className="basket">
           <ul className="lines">
-            {cart.returns && <li className="ret"><b>{t('Return from receipt')} #{cart.returns.number}</b>{cart.returns.items.map((r) => <div key={r.item_id}><span>{r.name}</span><span>× {num(r.qty)}</span></div>)}<button className="link" onClick={() => setCart({ ...cart, returns: null })}>{t('Remove the return')}</button></li>}
+            {cart.returns && <li className="ret"><b>{t('Return from receipt')} #{cart.returns.number}</b>{cart.returns.items.map((r) => <div key={r.item_id}><span>{r.name}</span><span>× {num(r.qty)}</span></div>)}<Field label={`${t('Why are the goods coming back?')} *`}><Text value={cart.comment} onChange={(comment) => setCart({ ...cart, comment })} /></Field><button className="link" onClick={() => setCart({ ...cart, returns: null })}>{t('Remove the return')}</button></li>}
             {lines.map((l, i) => {
               const p = by.get(l.product_id)!, x = local.lines[i], left = stocked(p);
               return (
@@ -206,7 +206,7 @@ function Held({ shop, onPick, onClose }: { shop: string; onPick: (h: Any) => voi
     {kill && <Confirm text={`${t('Delete held receipt')} #${kill.number}?`} yes={t('Delete')} onClose={() => setKill(null)} onYes={() => act(async () => { await del(`/held/${kill.id}`); await pull(); })} />}</Modal>;
 }
 
-const payIcon = (p: Any) => (p.is_cash ? Banknote : /click|payme|uzum|apelsin|qr/i.test(p.name) ? QrCode : CreditCard);
+const payIcon = (p: Any) => (p.is_cash ? Banknote : /click|payme|paynet|uzum|apelsin|qr/i.test(p.name) ? QrCode : CreditCard);
 /**
  * The receipt on the left, the ways to pay on the right. A tap adds a way holding what is left to pay;
  * type a part of it, tap a second way, and the rest goes there.
@@ -217,12 +217,14 @@ function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { du
   // The way that was given "the rest" keeps following it until its own sum is typed.
   const [auto, setAuto] = useState('');
   const { act, busy } = useAct();
-  const cashId = types.find((p: Any) => p.is_cash)?.id, bonus = (cashback || 0) + (gift?.use || 0), rest = Math.max(0, total - bonus);
+  const bonus = (cashback || 0) + (gift?.use || 0), rest = Math.max(0, total - bonus);
   const chosen = Object.keys(amt), typed = chosen.reduce((s, k) => s + (k === auto ? 0 : amt[k] || 0), 0);
   const value = (k: string) => (k === auto ? Math.max(0, rest - typed) : amt[k] || 0);
   const entered = chosen.reduce((s, k) => s + value(k), 0), left = total - entered - bonus;
   // Only cash can be more than the total: the rest is change.
-  const change = left < 0 && !refund && cashId in amt ? Math.min(-left, value(cashId)) : 0, ok = left + change === 0;
+  const backOf: Record<string, number> = {}; let change = 0;
+  if (left < 0 && !refund) for (const p of types) if (p.is_cash && p.id in amt) { const x = Math.min(-left - change, value(p.id)); backOf[p.id] = x; change += x; }
+  const ok = left + change === 0;
   const canOwe = !refund && online && can('sales.debt'), balance = quote?.cashback_balance ?? 0, credit = 'debt' in amt ? value('debt') : 0;
   const ways: Any[] = [...types.map((p: Any) => ({ id: p.id, name: t(p.name), icon: payIcon(p) })), ...(canOwe ? [{ id: 'debt', name: t('On credit'), icon: HandCoins, off: !cart.customer }] : [])];
   // A single way still holding everything is simply swapped for the one tapped.
@@ -242,7 +244,7 @@ function Pay({ due, cart, quote, shopName, items, onPay, onHold, onClose }: { du
     addEventListener('keydown', h); return () => removeEventListener('keydown', h);
   }, []);
   const submit = () => act(async () => {
-    const payments = chosen.filter((k) => k !== 'debt').map((id) => ({ payment_type_id: id, amount: (value(id) - (id === cashId ? change : 0)) * (refund ? -1 : 1) })).filter((p) => p.amount);
+    const payments = chosen.filter((k) => k !== 'debt').map((id) => ({ payment_type_id: id, amount: (value(id) - (backOf[id] ?? 0)) * (refund ? -1 : 1) })).filter((p) => p.amount);
     const r = await onPay({ payments, cashback: cashback || 0, gift: gift?.use ? { code: gift.code, amount: gift.use } : null, debt: credit ? { amount: credit, due_date: dueDate || null } : null });
     const saved = outcome(r.sap), paid = change ? [`${t('Change')}: ${num(change)} UZS`] : [];
     if (r.number) done(t(refund ? 'Refund recorded' : 'Payment received'), [...saved.lines, `${t('Receipt')} #${r.number}`, ...paid].join('\n'), saved.warn);

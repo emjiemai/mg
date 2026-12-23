@@ -17,6 +17,8 @@ export function CashDesk() {
   // What is in the drawer: what was counted at closing, or until then what should be there.
   const left = (r: Any): number => (r.closed_at ? r.closing : r.opening + r.income - r.outgo);
   const cashless = (r: Any): Any[] => r.takings.filter((x: Any) => !boot.payment_types.some((p: Any) => p.is_cash && p.name === x.name));
+  // Shown only when more than ordinary cash came in, so both kinds can be counted.
+  const kinds = (r: Any): Any[] => { const x = r.takings.filter((y: Any) => !cashless(r).includes(y)); return x.length > 1 || (x[0] && x[0].name !== 'Cash') ? x : []; };
   const other = (r: Any): number => cashless(r).reduce((s: number, x: Any) => s + x.amount, 0);
   const split = (r: Any): string => cashless(r).map((x: Any) => `${t(x.name)}: ${num(x.amount)}`).join(', ');
   const shopName = boot.all_shops.find((s: Any) => s.id === shop)?.name ?? '';
@@ -36,6 +38,7 @@ export function CashDesk() {
     {(starting || current) && <section className="cashday">
       <h2>{shopName} · {day(current?.date ?? data.today)}</h2>
       {current && <div className="stat-cards">{stat('Opened', current.opening)}{stat('Cash income', current.income)}{stat('Payouts', current.outgo)}{stat('Should be in the drawer', current.opening + current.income - current.outgo)}{current.closed_at && <>{stat('Left in the cash desk', current.closing)}{stat('Difference', current.difference, true)}</>}</div>}
+      {current && kinds(current).length > 0 && <p className="hint">{t('Cash income')}: {kinds(current).map((x: Any) => `${t(x.name)}: ${num(x.amount)}`).join(', ')}</p>}
       {current && other(current) > 0 && <p className="hint">{t('Cashless income')} ({t('not in the drawer')}): <b>{num(other(current))}</b> · {split(current)}</p>}
       {current?.closed_at && !!current.difference && <p className="warn" role="alert">{mismatch(current.closing - current.difference, current.closing)}</p>}
       <form onSubmit={(e) => { e.preventDefault(); if (sum !== '') if (typed) setCheck(typed); else save(); }}>
@@ -48,7 +51,7 @@ export function CashDesk() {
       { key: 'date', label: t('Day'), render: (r) => day(r.date) }, { key: 'shop', label: t('Branch'), wide: true },
       { key: 'opening', label: t('Opened at'), right: true, render: (r) => <>{time(r.opened_at)}<small>{num(r.opening)}{r.gap ? <b className="neg"> ({r.gap > 0 ? '+' : ''}{num(r.gap)})</b> : null}</small></> },
       { key: 'opened_name', label: t('Managed by'), wide: true },
-      { key: 'income', label: t('Cash income'), right: true, render: (r) => num(r.income) }, { key: 'outgo', label: t('Payouts'), right: true, render: (r) => num(r.outgo) },
+      { key: 'income', label: t('Cash income'), right: true, render: (r) => <>{num(r.income)}{kinds(r).map((x: Any) => <small key={x.name}>{t(x.name)}: {num(x.amount)}</small>)}</> }, { key: 'outgo', label: t('Payouts'), right: true, render: (r) => num(r.outgo) },
       { key: 'left', label: t('Left in the cash desk'), right: true, render: (r) => <><b>{num(left(r))}</b>{r.difference ? <small className="neg">{r.difference > 0 ? '+' : ''}{num(r.difference)}</small> : null}</> },
       { key: 'cashless', label: t('Cashless income'), right: true, render: (r) => <>{num(other(r))}{cashless(r).map((x: Any) => <small key={x.name}>{t(x.name)}: {num(x.amount)}</small>)}</> },
       { key: 'closing', label: t('Closed at'), right: true, render: (r) => (r.closed_at ? time(r.closed_at) : <span className="badge">{t('Open')}</span>) },

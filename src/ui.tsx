@@ -189,7 +189,7 @@ export function useCatalog() {
   return { products: (r.data?.products ?? []) as Any[], promos: r.data?.promos ?? [], error: r.error, ready: !!r.data && r.data.shop === shop, reload: r.reload };
 }
 const qsShop = (s: string) => `?shop=${encodeURIComponent(s)}`;
-export const STATUS: Record<string, string> = { draft: 'Draft', sent: 'Sent', finished: 'Finished', cancelled: 'Cancelled', SALE: 'Sale', RETURN: 'Return', EXCHANGE: 'Exchange', new: 'Not sold yet', active: 'Active', used: 'Used' };
+export const STATUS: Record<string, string> = { draft: 'Draft', sent: 'Sent', finished: 'Finished', cancelled: 'Cancelled', VOID: 'Cancelled sale', SALE: 'Sale', RETURN: 'Return', EXCHANGE: 'Exchange', new: 'Not sold yet', active: 'Active', used: 'Used' };
 export const Badge = ({ s }: { s: string }) => <span className={`badge ${s}`}>{t(STATUS[s] ?? s)}</span>;
 
 /** A button that opens a short list of actions. */

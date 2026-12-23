@@ -147,7 +147,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
       shops: db.all(`SELECT * FROM shops WHERE id IN(${s}) ORDER BY rowid`, ...shops),
       all_shops: db.all('SELECT id,name FROM shops ORDER BY rowid'),
       cashboxes: db.all(`SELECT b.*, h.id shift_id, h.opened_at FROM cashboxes b LEFT JOIN shifts h ON h.cashbox_id=b.id AND h.closed_at IS NULL WHERE b.shop_id IN(${s}) ORDER BY b.rowid`, ...shops),
-      payment_types: db.all('SELECT * FROM payment_types ORDER BY sort,name'),
+      payment_types: db.all("SELECT *, (SELECT json_group_object(shop_id, account) FROM shop_accounts WHERE payment_type_id=payment_types.id) shop_accounts FROM payment_types ORDER BY sort,name").map((p) => ({ ...p, shop_accounts: json(p.shop_accounts) })),
       categories: db.all('SELECT * FROM categories ORDER BY name'), brands: db.all('SELECT * FROM brands ORDER BY name'), suppliers: db.all('SELECT * FROM suppliers ORDER BY name'),
       attributes: db.all('SELECT * FROM attributes ORDER BY name'), characteristics: db.all('SELECT * FROM characteristics ORDER BY name'),
       loyalty: db.all('SELECT * FROM loyalty ORDER BY name').map((l) => ({ ...l, tiers: json(l.tiers) })),
@@ -208,7 +208,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     brands: { perm: 'products.edit', fields: ['name', 'deleted'], uses: [], soft: true },
     suppliers: { perm: 'stock.import', fields: ['name', 'phone', 'note', 'markup'], uses: [['products', 'supplier_id'], ['documents', 'supplier_id'], ['cash_ops', 'supplier_id']] },
     fin_categories: { perm: 'finance.edit', fields: ['name', 'kind'], uses: [['cash_ops', 'category_id']] },
-    payment_types: { perm: 'settings.manage', fields: ['name', 'active'], uses: [['cash_ops', 'payment_type_id']] },
+    payment_types: { perm: 'settings.manage', fields: ['name', 'active', 'sap_account'], uses: [['cash_ops', 'payment_type_id']] },
     cashboxes: { perm: 'settings.manage', fields: ['name', 'shop_id', 'active'], uses: [['shifts', 'cashbox_id'], ['cash_ops', 'cashbox_id']] },
   };
   const list = (c: Context<Env>) => { const k = c.req.param('list')!; if (!Object.hasOwn(LISTS, k)) throw new AppError('Not found', 404); must(me(c), LISTS[k].perm); return { k, ...LISTS[k] }; };
@@ -226,6 +226,11 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
       if (old && old !== row.name) for (const p of db.all('SELECT id, attributes FROM products')) { const a = json(p.attributes); if (old in a) db.update('products', p.id, { attributes: JSON.stringify(Object.fromEntries(Object.entries(a).map(([k, v]) => [k === old ? row.name : k, v]))) }); }
     }
     if (d.id) db.update(l.k, d.id, row); else { d.id = id(); db.insert(l.k, { id: d.id, ...row }); }
+    if (l.k === 'payment_types' && d.shop_accounts) for (const [shop, v] of Object.entries(d.shop_accounts)) {
+      if (!db.get('SELECT 1 FROM shops WHERE id=?', shop)) throw new AppError('Choose a shop');
+      if (String(v ?? '').trim()) db.run('INSERT INTO shop_accounts(shop_id,payment_type_id,account) VALUES(?,?,?) ON CONFLICT DO UPDATE SET account=excluded.account', shop, d.id, String(v).trim());
+      else db.run('DELETE FROM shop_accounts WHERE shop_id=? AND payment_type_id=?', shop, d.id);
+    }
     return c.json({ id: d.id });
   });
   app.delete('/api/lists/:list/:id', (c) => {
@@ -315,25 +320,26 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
   /* ── Till ── */
   app.post('/api/sales/quote', async (c) => c.json(core.quoteSale(db, me(c), await body(c))));
   app.post('/api/sales', async (c) => { const r = core.createSale(db, me(c), await body(c)); return c.json({ ...r, sap: await inSap('sale', r.id) }); });
+  app.post('/api/sales/:id/cancel', async (c) => { const r = core.voidSale(db, me(c), c.req.param('id'), await body(c)); return c.json({ ...r, sap: await inSap('sale', r.id) }); });
   app.get('/api/sales', (c) => {
     const u = me(c); if (!can(u, 'sales.history')) must(u, 'sales.return');
     const r = range(c), term = (c.req.query('q') ?? '').trim();
     const num = /^#?\d{1,9}$/.test(term) ? Number(term.replace('#', '')) : null;
     const where = num !== null ? 'o.number=?' : term ? 'o.customer_id IN (SELECT id FROM customers WHERE fold(name) LIKE fold(?) OR phone LIKE ?)' : 'o.at>=? AND o.at<?';
     const args = num !== null ? [num] : term ? [`%${term}%`, `%${term}%`] : [dayStart(r.from), dayEnd(r.to)];
-    return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt, (SELECT json_group_array(json_object('name', p.name, 'amount', x.amount)) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) pays
-      FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id WHERE ${where} AND o.shop_id IN(${marks(r.shops)}) ORDER BY o.at DESC LIMIT 1000`, ...args, ...r.shops).map((o) => ({ ...o, pays: json(o.pays) })));
+    return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, vu.name void_name, (SELECT number FROM orders v WHERE v.void_order=o.id) undoes, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt, (SELECT json_group_array(json_object('name', p.name, 'amount', x.amount, 'sap_account', ${core.ACCOUNT_OF})) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.ref_id=o.id) pays
+      FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id LEFT JOIN users vu ON vu.id=o.void_by WHERE ${where} AND o.shop_id IN(${marks(r.shops)}) ORDER BY o.at DESC LIMIT 1000`, ...args, ...r.shops).map((o) => ({ ...o, pays: json(o.pays) })));
   });
   app.get('/api/sales/:id', (c) => {
     const u = me(c);
-    const o = db.get('SELECT o.*, s.name shop, s.address shop_address, s.phone shop_phone, u.name cashier, cu.name customer, cu.phone customer_phone FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id WHERE o.id=?', c.req.param('id'));
+    const o = db.get('SELECT o.*, s.name shop, s.address shop_address, s.phone shop_phone, u.name cashier, cu.name customer, cu.phone customer_phone, vu.name void_name, (SELECT number FROM orders v WHERE v.void_order=o.id) undoes FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id LEFT JOIN users vu ON vu.id=o.void_by WHERE o.id=?', c.req.param('id'));
     if (!o) throw new AppError('Receipt not found', 404);
     mustShop(u, o.shop_id);
     if (o.cashier_id !== u.id && !can(u, 'sales.history')) must(u, 'sales.return');
     return c.json({
       ...o,
       items: db.all('SELECT i.id, i.kind, i.product_id, i.qty, i.price, i.discount, i.total, i.returned_qty, i.vat, p.name, p.unit, p.divisible, u.name seller FROM order_items i JOIN products p ON p.id=i.product_id LEFT JOIN users u ON u.id=i.seller_id WHERE order_id=? ORDER BY i.rowid', o.id),
-      payments: db.all('SELECT p.name, x.amount FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=?', o.id),
+      payments: db.all(`SELECT p.name, x.amount, ${core.ACCOUNT_OF} sap_account FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.ref_id=?`, o.id),
       gift: db.get('SELECT COALESCE(SUM(amount),0) a FROM gift_uses WHERE order_id=?', o.id)!.a, debt: db.get('SELECT * FROM debts WHERE order_id=?', o.id) ?? null,
       sap: db.get("SELECT status, sap_num FROM sap_queue WHERE kind='sale' AND ref_id=?", o.id) ?? null,
     });
@@ -365,7 +371,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
   app.get('/api/customers', (c) => {
     must(me(c), 'customers.view'); const term = (c.req.query('q') ?? '').trim(), digits = term.replace(/[^\d]/g, '');
     return c.json(db.all(`SELECT c.*, COALESCE(o.spent,0) spent, COALESCE(o.visits,0) visits, o.last, COALESCE(d.debt,0) debt FROM customers c
-      LEFT JOIN (SELECT customer_id, SUM(total) spent, SUM(type<>'RETURN') visits, MAX(at) last FROM orders GROUP BY customer_id) o ON o.customer_id=c.id
+      LEFT JOIN (SELECT customer_id, SUM(total) spent, SUM(type<>'RETURN' AND void_at IS NULL) visits, MAX(at) last FROM orders GROUP BY customer_id) o ON o.customer_id=c.id
       LEFT JOIN (SELECT customer_id, SUM(amount-paid-cancelled) debt FROM debts GROUP BY customer_id) d ON d.customer_id=c.id
       WHERE ?='' OR fold(c.name) LIKE fold(?) OR (?<>'' AND (c.phone LIKE ? OR c.card_code=?)) ORDER BY c.created_at DESC LIMIT ?`, term, `%${term}%`, digits, `%${digits}%`, digits, Math.min(5000, Number(c.req.query('limit')) || 1000))
       .map((x) => ({ ...customerOut(x), loyalty: core.customerLoyalty(db, x) })));
@@ -375,9 +381,9 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     if (!x) throw new AppError('Customer not found', 404);
     return c.json({
       ...customerOut(x), loyalty: core.customerLoyalty(db, x), spent: core.customerSpent(db, x.id),
-      stats: db.get("SELECT SUM(type<>'RETURN') visits, MIN(at) first, MAX(at) last FROM orders WHERE customer_id=?", x.id),
+      stats: db.get("SELECT SUM(type<>'RETURN' AND void_at IS NULL) visits, MIN(at) first, MAX(at) last FROM orders WHERE customer_id=?", x.id),
       orders: db.all('SELECT o.id,o.number,o.type,o.total,o.at,s.name shop FROM orders o JOIN shops s ON s.id=o.shop_id WHERE customer_id=? ORDER BY at DESC LIMIT 100', x.id),
-      favourites: db.all("SELECT p.name, SUM(i.qty) n FROM order_items i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id WHERE o.customer_id=? AND i.kind='sale' GROUP BY p.id ORDER BY n DESC LIMIT 5", x.id),
+      favourites: db.all("SELECT p.name, SUM(i.qty) n FROM order_items i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id WHERE o.customer_id=? AND i.kind='sale' AND o.void_at IS NULL GROUP BY p.id ORDER BY n DESC LIMIT 5", x.id),
       debts: db.all('SELECT * FROM debts WHERE customer_id=? ORDER BY at DESC', x.id).map((d) => ({ ...d, left: core.debtLeft(d) })),
       files: db.all('SELECT id, name, at FROM customer_files WHERE customer_id=? ORDER BY at', x.id),
       notes: db.all('SELECT n.*, u.name user FROM customer_notes n LEFT JOIN users u ON u.id=n.user_id WHERE customer_id=? ORDER BY at DESC', x.id),

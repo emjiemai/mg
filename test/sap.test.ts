@@ -9,13 +9,14 @@ import * as c from '../server/core.ts';
 import { missingFields, Sap, SapClient } from '../server/sap.ts';
 import { practiceMetadata, practiceSap } from '../server/sap-practice.ts';
 import { createApp } from '../server/app.ts';
+import { localDay, REPORTS } from '../server/reports.ts';
 
 const LOGIN = { url: 'http://sap.invalid', company: 'T', user: 'u', password: 'p' };
 let n = 0;
 function setup() {
   const db = new Db(':memory:'), uid = c.setup(db, { company: 'T', shop: 'A', name: 'O', login: 'o', password: 'test-password' });
   const u: c.User = { id: uid, name: 'O', login: 'o', permissions: [], shop_ids: [], is_owner: true };
-  const s = db.get('SELECT id FROM shops')!.id, box = db.get('SELECT id FROM cashboxes')!.id, [cash, card] = db.all('SELECT id FROM payment_types ORDER BY sort').map((x) => x.id) as [string, string];
+  const s = db.get('SELECT id FROM shops')!.id, box = db.get('SELECT id FROM cashboxes')!.id, [cash, card] = db.all("SELECT id FROM payment_types WHERE name IN('Cash','Uzcard') ORDER BY sort").map((x) => x.id) as [string, string];
   db.update('shops', s, { sap_code: '01' }); db.update('cashboxes', box, { sap_account: 'CASH1' }); db.update('payment_types', card, { sap_account: 'CARD' });
   db.setSetting('vat', '12'); db.setSetting('sap_on', '1');
   db.setSetting('sap_config', JSON.stringify({ walkin: 'RETAIL', pricelist: 1, vat: { 12: 'S12' }, accounts: { cashback: 'BONUS', gift: 'GIFT', clearing: 'CLEAR', collection: 'BANK', shift: 'DIFF', stock: 'STOCK' } }));
@@ -69,11 +70,84 @@ test('the answer to a sale says whether SAP has it', async () => {
   x.fake.down = true; assert.equal((await sell(good)).status, 'waiting'); x.fake.down = false;
   x.db.setSetting('sap_on', '0'); assert.equal(await sell(good), null);
 });
+test('a wrong sale is cancelled with a reason, never deleted, and everything goes back', async () => {
+  const x = setup(), p = x.add('Shirt', 1000, 'S1'), qty = () => x.db.get('SELECT qty FROM stock WHERE product_id=?', p)!.qty, money = () => x.db.all('SELECT payment_type_id t, SUM(amount) a FROM cash_ops GROUP BY 1 HAVING a<>0');
+  const o = x.sell({ lines: [{ product_id: p, qty: 3 }], payments: [{ payment_type_id: x.cash, amount: 1000 }, { payment_type_id: x.card, amount: 2000 }] });
+  await x.send(); assert.equal(qty(), 7);
+  assert.throws(() => c.voidSale(x.db, x.u, o.id, { reason: '  ' }), /Write the reason/);
+  assert.throws(() => c.voidSale(x.db, { ...x.u, is_owner: false, permissions: ['sales.sell'], shop_ids: [x.s] }, o.id, { reason: 'no right' }), /permission/);
+  assert.equal(qty(), 7);
+  const back = c.voidSale(x.db, x.u, o.id, { reason: ' Wrong product ' });
+  assert.equal(qty(), 10); assert.deepEqual(money(), []);
+  const row = x.db.get('SELECT * FROM orders WHERE id=?', o.id)!;
+  assert.deepEqual([row.void_reason, row.void_by, row.void_order, row.total], ['Wrong product', x.u.id, back.id, 3000]); assert.ok(row.void_at);
+  await x.send(); allDone(x); assert.equal(x.fake.docs.CreditNotes!.length, 1); assert.equal(x.fake.docs.VendorPayments!.length, 2);
+  assert.throws(() => c.voidSale(x.db, x.u, o.id, { reason: 'again' }), /already cancelled/);
+  assert.throws(() => c.voidSale(x.db, x.u, back.id, { reason: 'a return' }), /Only a sale/);
+  assert.throws(() => x.sell({ comment: 'Too small', returns: [{ item_id: x.items(o.id)[0]!, qty: 1 }] }), /more than was sold/);
+  for (const sql of ['DELETE FROM orders', 'DELETE FROM order_items', 'DELETE FROM cash_ops']) assert.throws(() => x.db.run(sql), /cannot be deleted/);
+  assert.throws(() => x.db.run("UPDATE orders SET void_reason='other' WHERE id=?", o.id), /already cancelled/);
+  const day = localDay(), sum = REPORTS.summary!.run(x.db, { from: day, to: day, shops: [x.s], group: 'day' }).totals!;
+  assert.deepEqual([sum.net, sum.receipts], [0, 0]);
+  // On credit and partly repaid, or partly returned.
+  const cu = c.saveCustomer(x.db, x.u, { name: 'Ali', phone: '+998901112233' });
+  const debt = x.sell({ customer_id: cu, lines: [{ product_id: p, qty: 2 }], payments: [{ payment_type_id: x.card, amount: 500 }], debt: { amount: 1500 } });
+  c.voidSale(x.db, x.u, debt.id, { reason: 'Wrong customer' });
+  assert.equal(qty(), 10); assert.deepEqual(money(), []); assert.equal(x.db.get('SELECT amount-paid-cancelled a FROM debts WHERE order_id=?', debt.id)!.a, 0);
+  const part = x.sell({ lines: [{ product_id: p, qty: 2 }], payments: [{ payment_type_id: x.cash, amount: 2000 }] });
+  x.sell({ comment: 'Too small', returns: [{ item_id: x.items(part.id)[0]!, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: -1000 }] });
+  assert.throws(() => c.voidSale(x.db, x.u, part.id, { reason: 'late' }), /already returned/);
+});
+test('every payment type goes to the SAP account the company gave', async () => {
+  const x = setup(), p = x.add('Watch', 8000, 'S1'), want: Record<string, string> = { Uzcard: '57221', Visa: '57223', Mastercard: '57204', Unionpay: '57209', Click: '57225', Payme: '57206', Paynet: '57208', 'Uzum pay': '57227' };
+  x.db.update('payment_types', x.card, { sap_account: want.Uzcard }); // setup() gives the first card a test account
+  const types = x.db.all('SELECT id, name, sap_account FROM payment_types').filter((t) => want[t.name]);
+  assert.deepEqual(Object.fromEntries(types.map((t) => [t.name, t.sap_account])), want);
+  const o = x.sell({ lines: [{ product_id: p, qty: 1 }], payments: types.map((t, i) => ({ payment_type_id: t.id, amount: 965 + i * 10 })) }); // 7720 + 280
+  await x.send(); allDone(x);
+  assert.deepEqual(Object.fromEntries(x.fake.docs.IncomingPayments!.map((d) => [d.TransferAccount, d.TransferSum])), Object.fromEntries(types.map((t, i) => [want[t.name], 965 + i * 10])));
+  c.voidSale(x.db, x.u, o.id, { reason: 'test' }); await x.send(); allDone(x);
+  assert.deepEqual(x.fake.docs.VendorPayments!.map((d) => d.TransferAccount).sort(), Object.values(want).sort());
+});
+test('a return or an exchange needs a comment from the seller', () => {
+  const x = setup(), p = x.add('Shirt', 1000, 'S1'), o = x.sell({ lines: [{ product_id: p, qty: 2 }], payments: [{ payment_type_id: x.cash, amount: 2000 }] }), item_id = x.items(o.id)[0]!, back = { returns: [{ item_id, qty: 1 }] };
+  for (const comment of [undefined, '', '  ']) for (const more of [{ payments: [{ payment_type_id: x.cash, amount: -1000 }] }, { lines: [{ product_id: p, qty: 1 }] }]) assert.throws(() => x.sell({ ...back, ...more, comment }), /Write why/);
+  const r = x.sell({ ...back, comment: 'Broken', payments: [{ payment_type_id: x.cash, amount: -1000 }] });
+  assert.equal(x.db.get('SELECT comment FROM orders WHERE id=?', r.id)!.comment, 'Broken');
+});
+test('cash and Cash 999 go to the accounts of their own branch', async () => {
+  const x = setup(), db = x.db, p = x.add('Watch', 1000, 'S1'), nine = db.get("SELECT id, is_cash FROM payment_types WHERE name='Cash 999'")!; assert.equal(nine.is_cash, 1);
+  const names: Record<string, string> = {};
+  for (const [name, code] of [['Abay', '02'], ['Minor', '03']] as const) {
+    const s = c.createShop(db, { name }), box = db.get('SELECT id FROM cashboxes WHERE shop_id=?', s)!.id; db.update('shops', s, { sap_code: code }); names[name] = box;
+    c.advanceDocument(db, x.u, c.saveDocument(db, x.u, { type: 'import', shop_id: s, items: [{ product_id: p, qty: 5, supply: 400 }] }), 'finish');
+    x.sell({ cashbox_id: box, lines: [{ product_id: p, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: name === 'Abay' ? 600 : 700 }, { payment_type_id: nine.id, amount: name === 'Abay' ? 400 : 300 }] });
+  }
+  await x.send(); allDone(x);
+  assert.deepEqual(x.fake.docs.IncomingPayments!.map((d) => [d.CashAccount, d.CashSum]), [['50210', 600], ['50211', 400], ['50220', 700], ['50221', 300]]);
+  const shop = db.get('SELECT shop_id FROM cashboxes WHERE id=?', names.Abay)!.shop_id, all = c.cashFlow(db, shop, '2000', '3000');
+  assert.equal(all.income, 1000);
+  // A till's own account is for ordinary cash. Cash 999 without a branch account waits instead of going there.
+  x.sell({ lines: [{ product_id: p, qty: 1 }], payments: [{ payment_type_id: nine.id, amount: 1000 }] }); await x.send();
+  assert.deepEqual({ ...x.state().at(-1) }, { status: 'failed', error: 'No SAP code for payment type: Cash 999' });
+});
+test('an older shop gets the payment types once, and later changes stay', () => {
+  const x = setup(), db = x.db;
+  db.run("DELETE FROM payment_types WHERE name NOT IN('Cash','Uzcard','Humo','Click','Payme')"); db.run('UPDATE payment_types SET sap_account=NULL'); db.run("DELETE FROM settings WHERE key='company_payments'");
+  for (const name of ['Abay', 'Minor']) c.createShop(db, { name });
+  db.run('DELETE FROM shop_accounts'); c.companyPayments(db);
+  const branch = () => db.all('SELECT s.name || \' \' || p.name || \' \' || a.account x FROM shop_accounts a JOIN shops s ON s.id=a.shop_id JOIN payment_types p ON p.id=a.payment_type_id ORDER BY a.account').map((r) => r.x);
+  assert.deepEqual(branch(), ['Abay Cash 50210', 'Abay Cash 999 50211', 'Minor Cash 50220', 'Minor Cash 999 50221']);
+  assert.deepEqual(db.all('SELECT name, sap_account FROM payment_types ORDER BY sort').map((t) => [t.name, t.sap_account ?? undefined]), c.PAYMENTS.map(([n, a]) => [n, a]));
+  assert.equal(db.get("SELECT id FROM payment_types WHERE name='Uzcard'")!.id, x.card);
+  db.run("UPDATE payment_types SET sap_account='1' WHERE name='Visa'"); db.run("DELETE FROM payment_types WHERE name='Paynet'"); c.companyPayments(db);
+  assert.equal(db.get("SELECT sap_account a FROM payment_types WHERE name='Visa'")!.a, '1'); assert.equal(db.get("SELECT 1 FROM payment_types WHERE name='Paynet'"), undefined);
+});
 test('credit sale, repayment and return: SAP is left with the same debt', async () => {
   const x = setup(), p = x.add('Coat', 1000, 'S1'), who = c.saveCustomer(x.db, x.u, { name: 'Ann', phone: '+998901112233' });
   const o = x.sell({ customer_id: who, lines: [{ product_id: p, qty: 3 }], payments: [{ payment_type_id: x.cash, amount: 500 }], debt: { amount: 2500, due_date: '2030-01-01' } });
   c.repayAll(x.db, x.u, { customer_id: who, cashbox_id: x.box, payment_type_id: x.cash, amount: 700 });
-  x.sell({ returns: [{ item_id: x.items(o.id)[0]!, qty: 1 }] });
+  x.sell({ comment: 'Too small', returns: [{ item_id: x.items(o.id)[0]!, qty: 1 }] });
   await x.send(); allDone(x);
   const inv = x.fake.docs.Invoices![0]!, crn = x.fake.docs.CreditNotes![0]!, left = x.db.get('SELECT amount-paid-cancelled l FROM debts')!.l;
   assert.equal(inv.CardCode, x.db.get('SELECT sap_code FROM customers')!.sap_code); assert.equal(crn.CardCode, inv.CardCode); assert.equal(x.fake.docs.BusinessPartners!.length, 1);
@@ -83,7 +157,7 @@ test('an exchange, up or down, leaves nothing open and moves only the difference
   for (const [price, qty] of [[1500, 500], [600, -400]] as const) {
     const x = setup(), a = x.add('A', 1000, 'S1'), b = x.add('B', price, 'S2');
     const o = x.sell({ lines: [{ product_id: a, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: 1000 }] });
-    x.sell({ lines: [{ product_id: b, qty: 1 }], returns: [{ item_id: x.items(o.id)[0]!, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: qty }] });
+    x.sell({ lines: [{ product_id: b, qty: 1 }], comment: 'Too small', returns: [{ item_id: x.items(o.id)[0]!, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: qty }] });
     await x.send(); allDone(x);
     const { Invoices: i, CreditNotes: r, IncomingPayments: ip, VendorPayments: vp } = x.fake.docs, sum = (l: any[], k: string, f: string) => l.filter((d) => d[k] === f).reduce((s, d) => s + (d.CashSum ?? d.TransferSum), 0);
     assert.deepEqual([...open(i!), ...open(r!)], [0, 0, 0]);
@@ -96,7 +170,7 @@ test('cashback and gift cards settle the invoice through their own accounts', as
   x.db.update('customers', who, { cashback: 300 }); x.db.insert('gift_cards', { id: 'g', code: 'G1', amount: 200, balance: 200, created_at: '' });
   c.sellGiftCard(x.db, x.u, { code: 'G1', cashbox_id: x.box, payment_type_id: x.card });
   const o = x.sell({ customer_id: who, lines: [{ product_id: p, qty: 1 }], cashback: 300, gift: { code: 'G1', amount: 200 }, payments: [{ payment_type_id: x.card, amount: 500 }] });
-  x.sell({ returns: [{ item_id: x.items(o.id)[0]!, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: -700 }] });
+  x.sell({ comment: 'Too small', returns: [{ item_id: x.items(o.id)[0]!, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: -700 }] });
   await x.send(); allDone(x);
   assert.deepEqual(x.fake.docs.IncomingPayments!.map((d) => [d.TransferAccount, d.TransferSum]), [['BONUS', 300], ['GIFT', 200], ['CARD', 500]]);
   assert.deepEqual(x.fake.docs.VendorPayments!.map((d) => [d.TransferAccount ?? d.CashAccount, d.TransferSum ?? d.CashSum]), [['BONUS', 300], ['CASH1', 700]]);

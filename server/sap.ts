@@ -2,7 +2,7 @@
 // core.ts puts work in sap_queue inside the same transaction as the sale, so nothing is lost while SAP is away.
 import { AppError, now, type Db, type Row } from './db.ts';
 import { localDay } from './reports.ts';
-import { saveProduct, type User } from './core.ts';
+import { ACCOUNT_OF, saveProduct, type User } from './core.ts';
 
 /* ───────── Settings ───────── */
 
@@ -133,10 +133,10 @@ class Job {
   shop(id: string) { const s = this.db.get('SELECT * FROM shops WHERE id=?', id)!; return { ...s, whs: code(s.sap_code, 'shop', s.name) } as Row; }
   item(id: string) { const p = this.db.get('SELECT * FROM products WHERE id=?', id)!; return code(p.sap_code, 'product', p.name); }
   account(k: (typeof ACCOUNTS)[number]) { return code(this.cfg.accounts[k], 'account', ACCOUNT_NAMES[k]); }
-  /** Where money of this kind lies: every till has its own cash account, cards share one. */
+  /** Where money of this kind lies: every branch has its own cash accounts, cards share one. */
   money(cashbox: string, type: string): { cash: boolean; account: string } {
-    const b = this.db.get('SELECT * FROM cashboxes WHERE id=?', cashbox)!, t = this.db.get('SELECT * FROM payment_types WHERE id=?', type)!;
-    return { cash: !!t.is_cash, account: t.is_cash && b.sap_account ? b.sap_account : code(t.sap_account, 'payment type', t.name) };
+    const x = this.db.get(`SELECT p.name, p.is_cash, ${ACCOUNT_OF} account FROM payment_types p, cashboxes b WHERE p.id=? AND b.id=?`, type, cashbox)!;
+    return { cash: !!x.is_cash, account: code(x.account, 'payment type', x.name) };
   }
   vat(rate: number | null) { return rate === null ? {} : { VatGroup: code(this.cfg.vat[String(rate)], 'VAT rate', `${rate}%`) }; }
   walkin(shop: Row) { return code(shop.sap_customer || this.cfg.walkin, 'walk-in customer', shop.name); }

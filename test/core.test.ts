@@ -78,18 +78,18 @@ test('returning in pieces gives back exactly what was paid', () => {
   for (let i = 0; i < 3; i++) {
     const returns = [{ item_id: it, qty: 1 }];
     const due = c.quoteSale(t.db, t.u, { client_ref: 'q', cashbox_id: t.box, lines: [], payments: [], returns }).due;
-    back += due; t.sell({ returns }, due);
+    back += due; t.sell({ comment: 'Too small', returns }, due);
   }
   assert.equal(back, -899); assert.equal(t.st(p), 3);
-  assert.throws(() => t.sell({ returns: [{ item_id: it, qty: 1 }] }, -299), /more than was sold/);
+  assert.throws(() => t.sell({ comment: 'Too small', returns: [{ item_id: it, qty: 1 }] }, -299), /more than was sold/);
 });
 
 test('exchange, and returning an item that came from an exchange', () => {
   const t = shop(); const a = t.add('A', 1000, 500, 1), b = t.add('B', 1500, 700, 1);
   const o = t.sell({ lines: [{ product_id: a, qty: 1 }] }, 1000);
-  const x = t.sell({ lines: [{ product_id: b, qty: 1 }], returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, 500);
+  const x = t.sell({ lines: [{ product_id: b, qty: 1 }], comment: 'Too small', returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, 500);
   assert.equal(t.db.get('SELECT type FROM orders WHERE id=?', x.id)!.type, 'EXCHANGE');
-  t.sell({ returns: [{ item_id: t.items(x.id).find((i) => i.kind === 'sale')!.id, qty: 1 }] }, -1500);
+  t.sell({ comment: 'Too small', returns: [{ item_id: t.items(x.id).find((i) => i.kind === 'sale')!.id, qty: 1 }] }, -1500);
   assert.equal(t.drawer(), 100);
   assert.deepEqual([t.st(a), t.st(b)], [1, 1]);
 });
@@ -100,7 +100,7 @@ test('cashback is earned, spent and reversed', () => {
   const bal = () => t.db.get('SELECT cashback b FROM customers WHERE id=?', cu)!.b;
   t.sell({ customer_id: cu, lines: [{ product_id: p, qty: 1 }] }, 10000); assert.equal(bal(), 100);
   const o = t.sell({ customer_id: cu, cashback: 100, lines: [{ product_id: p, qty: 1 }] }, 9900); assert.equal(bal(), 99);
-  t.sell({ returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, -9900); assert.equal(bal(), 100);
+  t.sell({ comment: 'Too small', returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, -9900); assert.equal(bal(), 100);
   assert.throws(() => t.sell({ customer_id: cu, cashback: 101, lines: [{ product_id: p, qty: 1 }] }, 9899), /cashback/);
 });
 
@@ -111,7 +111,7 @@ test('debt: credit sale, repayment, and a return clears the debt first', () => {
   const d = t.db.get('SELECT * FROM debts')!;
   const pay = (amount: number) => c.repayDebt(t.db, t.u, { debt_id: d.id, cashbox_id: t.box, payment_type_id: t.cash, amount });
   pay(700); assert.throws(() => pay(801), /800/);
-  t.sell({ returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, -200);
+  t.sell({ comment: 'Too small', returns: [{ item_id: t.items(o.id)[0].id, qty: 1 }] }, -200);
   assert.equal(c.debtLeft(t.db.get('SELECT * FROM debts')!), 0);
 });
 

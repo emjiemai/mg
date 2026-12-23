@@ -28,7 +28,7 @@ test('whole trading day over the API, and every report agrees with it', async ()
   const sale = await api('POST', '/api/sales', { client_ref: '1', cashbox_id: till, customer_id: cu, lines: [{ product_id: cup.id, qty: 3 }], payments: [{ payment_type_id: cash, amount: 3000 }] });
   assert.equal(sale.status, 200);
   const receipt = (await api('GET', `/api/sales/${sale.data.id}`)).data;
-  assert.equal((await api('POST', '/api/sales', { client_ref: '2', cashbox_id: till, lines: [], returns: [{ item_id: receipt.items[0].id, qty: 1 }], payments: [{ payment_type_id: cash, amount: -1000 }] })).status, 200);
+  assert.equal((await api('POST', '/api/sales', { client_ref: '2', cashbox_id: till, lines: [], comment: 'Too small', returns: [{ item_id: receipt.items[0].id, qty: 1 }], payments: [{ payment_type_id: cash, amount: -1000 }] })).status, 200);
   const cat = boot.fin_categories.find((x: any) => x.kind === 'expense').id;
   await api('POST', '/api/money', { kind: 'expense', cashbox_id: till, payment_type_id: cash, category_id: cat, amount: 200 });
   const off = (await api('POST', '/api/documents', { type: 'writeoff', reason: 'Broken', shop_id: shop, items: [{ product_id: cup.id, qty: 1 }] })).data.id;

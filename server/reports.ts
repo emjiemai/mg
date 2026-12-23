@@ -26,14 +26,14 @@ function done(columns: Column[], rows: Row[], fix?: (total: Row) => void): Repor
 }
 
 // One row per receipt line, signed: returns are negative.
-const LINES = `SELECT o.id order_id, o.at, o.shop_id, o.type, o.customer_id, o.cashier_id, i.seller_id, i.product_id, i.promo_id, i.promo_sum, i.kind,
+const LINES = `SELECT o.id order_id, o.at, o.shop_id, o.type, o.customer_id, o.cashier_id, o.void_at, i.seller_id, i.product_id, i.promo_id, i.promo_sum, i.kind,
   CASE i.kind WHEN 'sale' THEN i.qty ELSE 0 END sold, CASE i.kind WHEN 'return' THEN i.qty ELSE 0 END returned,
   CASE i.kind WHEN 'sale' THEN ROUND(i.price*i.qty) ELSE 0 END gross, CASE i.kind WHEN 'sale' THEN i.discount ELSE 0 END discount,
   CASE i.kind WHEN 'return' THEN i.total ELSE 0 END returned_sum,
   CASE i.kind WHEN 'sale' THEN i.total ELSE -i.total END net, CASE i.kind WHEN 'sale' THEN i.supply_sum ELSE -i.supply_sum END cost
   FROM order_items i JOIN orders o ON o.id=i.order_id`;
 const SUMS = `SUM(gross) gross, SUM(discount) discount, SUM(returned_sum) returned_sum, SUM(net) net, SUM(cost) cost, SUM(net)-SUM(cost) profit, SUM(sold) sold, SUM(returned) returned,
-  COUNT(DISTINCT CASE WHEN kind='sale' THEN order_id END) receipts, SUM(CASE WHEN kind='sale' THEN net ELSE 0 END) sale_net`;
+  COUNT(DISTINCT CASE WHEN kind='sale' AND void_at IS NULL THEN order_id END) receipts, SUM(CASE WHEN kind='sale' AND void_at IS NULL THEN net ELSE 0 END) sale_net`;
 const SALE_COLS: Column[] = [
   m('gross', 'Sales before discount'), m('discount', 'Discounts'), m('returned_sum', 'Returns'), m('net', 'Net revenue'),
   m('cost', 'Cost of goods', { cost: true }), m('profit', 'Gross profit', { cost: true }), { key: 'margin', label: 'Margin, %', type: 'pct', cost: true },
@@ -134,7 +134,7 @@ export const REPORTS: Record<string, { title: string; section: string; run: (db:
   segments: {
     title: 'Customer segments (RFM)', section: 'Customers', run: (db, r) => {
       const end = Date.parse(dayEnd(r.to));
-      const rows = db.all(`SELECT c.name customer, c.phone, MAX(CASE WHEN o.type<>'RETURN' THEN o.at END) last, SUM(o.type<>'RETURN') visits, SUM(o.total) spent FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.at<? AND o.shop_id IN(${marks(r.shops)}) GROUP BY c.id HAVING visits>0 ORDER BY spent DESC`, dayEnd(r.to), ...r.shops);
+      const rows = db.all(`SELECT c.name customer, c.phone, MAX(CASE WHEN o.type<>'RETURN' AND o.void_at IS NULL THEN o.at END) last, SUM(o.type<>'RETURN' AND o.void_at IS NULL) visits, SUM(o.total) spent FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.at<? AND o.shop_id IN(${marks(r.shops)}) GROUP BY c.id HAVING visits>0 ORDER BY spent DESC`, dayEnd(r.to), ...r.shops);
       for (const x of rows) {
         x.days = Math.floor((end - Date.parse(x.last)) / 86_400_000);
         x.segment = x.days <= 30 ? (x.visits >= 4 ? 'Loyal' : x.visits >= 2 ? 'Promising' : 'New') : x.days <= 90 ? (x.visits >= 4 ? 'Needs attention' : 'Cooling') : x.visits >= 4 ? 'At risk' : 'Lost';

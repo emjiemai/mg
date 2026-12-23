@@ -119,7 +119,8 @@ To bring one back, add it to `NAV` in `src/main.tsx`.
 | Area | What works |
 |---|---|
 | Till | Search, barcode scanner, camera scan where the browser supports it, manual discounts per line and per receipt, promo codes, held receipts, split payment, change, sale on credit, cashback, gift cards, receipt printing, selling offline |
-| Returns | Full, partial and exchange, from the original receipt |
+| Returns | Full, partial and exchange, from the original receipt. The seller has to write why |
+| Wrong sales | Never deleted. Cancelled with a required reason; the receipt keeps the reason, who did it and when. Goods and money go back through a full return dated today. Needs `sales.return` |
 | All sales | Grouped by day, search by number, customer or phone, totals by payment type, printable report |
 | Products | Products, services, bundles, variations, up to 10 photos, price per shop, low-stock warning, filters, Excel export, price tags (58 × 40 mm) with EAN-13 barcodes |
 | File import | XLSX, CSV, TSV or TXT, into stock at once or into a draft order. Missing barcodes and SKUs can be generated. If one row is wrong, nothing is loaded |
@@ -298,6 +299,26 @@ This is a second route to SAP, run by a separate service (`mgmg-api`) that reads
 3. Type `/mgsap` in Admin Bot.
 
 **Use one route only.** If this one and EMG pos's own [SAP sending](#sap-business-one) are both on, the same sale can be booked twice.
+
+### Payment types and SAP accounts
+
+Built in for this company (`PAYMENTS` in `server/core.ts`), and editable in Settings → Payment types:
+
+| Payment type | SAP account |
+|---|---|
+| Uzcard | 57221 |
+| Visa | 57223 |
+| Mastercard | 57204 |
+| Unionpay | 57209 |
+| Click | 57225 |
+| Payme | 57206 |
+| Paynet | 57208 |
+| Uzum pay | 57227 |
+| Cash | Abay 50210, Minor 50220 |
+| Cash 999 | Abay 50211, Minor 50221 |
+| Humo | not named yet |
+
+EMG pos's own SAP sending books each payment to its account. For Admin Bot, every payment in `GET /api/sales` (`pays`) and `GET /api/sales/:id` (`payments`) carries `sap_account`; the bot has to use it.
 
 ### Open questions for accounting
 

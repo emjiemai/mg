@@ -25,7 +25,7 @@ export function printReceipt(o: Any, boot: Any) {
   printNode(
     <div className="slip">
       <h1>{boot.company}</h1><p className="c">{o.shop}{o.shop_address && <><br />{o.shop_address}</>}{o.shop_phone && <><br />{o.shop_phone}</>}</p>
-      <p>{t('Receipt')} #{o.number}<br />{dateTime(o.at)}<br />{t('Cashier')}: {o.cashier}{o.customer && <><br />{t('Customer')}: {o.customer}</>}</p>
+      {o.void_at && <h1>{t('Cancelled sale')}</h1>}<p>{t('Receipt')} #{o.number}<br />{dateTime(o.at)}<br />{t('Cashier')}: {o.cashier}{o.customer && <><br />{t('Customer')}: {o.customer}</>}</p>
       <table><tbody>{o.items.map((i: Any) => <tr key={i.id}><td>{i.kind === 'return' && `${t('Return')}: `}{i.name}<br />{num(i.qty)} × {num(i.price)}{i.discount > 0 && ` − ${num(i.discount)}`}</td><td>{i.kind === 'return' ? '−' : ''}{num(i.total)}</td></tr>)}</tbody></table>
       <table className="tot"><tbody>{o.discount > 0 && <tr><td>{t('Discount')}</td><td>{num(o.discount)}</td></tr>}<tr><th>{t('Total')}</th><th>{num(o.total)}</th></tr>{vatOf(o) !== 0 && <tr><td>{t('Including VAT')}</td><td>{num(vatOf(o))}</td></tr>}{rows.map(([k, v], i) => <tr key={i}><td>{k}</td><td>{num(v)}</td></tr>)}{o.cashback_earned > 0 && <tr><td>{t('Cashback earned')}</td><td>{num(o.cashback_earned)}</td></tr>}</tbody></table>
       {boot.receipt_footer && <p className="c foot">{boot.receipt_footer}</p>}

@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Db } from './db.ts';
 import { createApp } from './app.ts';
+import { companyPayments } from './core.ts';
 import { loginFromEnv, Sap, SapClient } from './sap.ts';
 import { practiceItems, practiceSap } from './sap-practice.ts';
 
@@ -21,6 +22,8 @@ if (online && (!process.env.DB_FILE || !process.env.SETUP_CODE)) {
 }
 const file = resolve(root, process.env.DB_FILE || (demo ? 'data/demo.db' : 'data/shop.db'));
 const db = new Db(file), login = loginFromEnv();
+// Data made before the company's payment types were built in. A new shop gets them when it is set up.
+if (db.get('SELECT 1 FROM payment_types')) companyPayments(db);
 // The demo talks to a pretend SAP, so nothing from it can reach a real one.
 const sap = demo ? new Sap(db, new SapClient({ url: 'http://practice.invalid', company: 'DEMO', user: 'demo', password: 'demo' }, practiceSap(practiceItems(db)).http), true) : new Sap(db, login && new SapClient(login));
 // Reports from the "Report to developer" button go to a Telegram chat, when one is set up.

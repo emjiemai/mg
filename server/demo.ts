@@ -80,7 +80,7 @@ db.setSetting('vat', '12');
 db.all('SELECT id FROM products WHERE is_variative=0 ORDER BY name').forEach((p, i) => { if (i !== 3) db.update('products', p.id, { sap_code: `D${String(i + 1).padStart(4, '0')}` }); });
 db.all('SELECT id FROM shops ORDER BY rowid').forEach((s, i) => db.update('shops', s.id, { sap_code: `0${i + 1}` }));
 db.all('SELECT id FROM cashboxes ORDER BY rowid').forEach((b, i) => db.update('cashboxes', b.id, { sap_account: `5010${i + 1}` }));
-db.all('SELECT id FROM payment_types ORDER BY sort').forEach((p, i) => db.update('payment_types', p.id, { sap_account: `511${i}0` }));
+db.all("SELECT id FROM payment_types WHERE COALESCE(sap_account,'')='' ORDER BY sort").forEach((p, i) => db.update('payment_types', p.id, { sap_account: `511${i}0` }));
 db.all('SELECT id FROM suppliers ORDER BY rowid').forEach((p, i) => db.update('suppliers', p.id, { sap_code: `V00${i + 1}` }));
 db.all('SELECT id FROM fin_categories ORDER BY rowid').forEach((p, i) => db.update('fin_categories', p.id, { sap_account: `94${i}00` }));
 db.setSetting('sap_config', JSON.stringify({ walkin: 'RETAIL', pricelist: 1, vat: { 12: 'S12' }, accounts: { cashback: '94900', gift: '63100', clearing: '57100', collection: '50000', shift: '94800', stock: '94700' } }));
