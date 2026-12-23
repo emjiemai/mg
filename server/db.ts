@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY, product_id TEXT NOT NULL 
 CREATE INDEX IF NOT EXISTS photos_p ON photos(product_id, sort);
 CREATE TABLE IF NOT EXISTS prices(product_id TEXT NOT NULL REFERENCES products(id), shop_id TEXT NOT NULL REFERENCES shops(id), supply REAL NOT NULL DEFAULT 0, retail INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(product_id, shop_id));
 CREATE TABLE IF NOT EXISTS stock(product_id TEXT NOT NULL REFERENCES products(id), shop_id TEXT NOT NULL REFERENCES shops(id), qty REAL NOT NULL DEFAULT 0, PRIMARY KEY(product_id, shop_id));
+-- The serial or batch numbers of what is in stock. Stock from before numbers were kept has none, so they can add up to less than the quantity.
+CREATE TABLE IF NOT EXISTS lots(product_id TEXT NOT NULL REFERENCES products(id), shop_id TEXT NOT NULL REFERENCES shops(id), code TEXT NOT NULL, qty REAL NOT NULL, PRIMARY KEY(product_id, shop_id, code));
 CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products(id), shop_id TEXT NOT NULL REFERENCES shops(id), qty REAL NOT NULL, kind TEXT NOT NULL, ref_id TEXT, supply REAL NOT NULL DEFAULT 0, retail INTEGER NOT NULL DEFAULT 0, user_id TEXT, at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS movements_p ON movements(product_id, shop_id, at);
 CREATE INDEX IF NOT EXISTS movements_at ON movements(at);
@@ -83,6 +85,7 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ['suppliers', 'sap_code', 'TEXT'], ['customers', 'sap_code', 'TEXT'], ['fin_categories', 'sap_account', 'TEXT'],
   ['order_items', 'vat_rate', 'REAL'], ['order_items', 'vat', 'INTEGER NOT NULL DEFAULT 0'], ['orders', 'cashback_back', 'INTEGER NOT NULL DEFAULT 0'],
   ['products', 'series', 'INTEGER NOT NULL DEFAULT 0'], ['cash_days', 'takings', 'TEXT'],
+  ['document_items', 'lots', "TEXT NOT NULL DEFAULT '[]'"], ['document_items', 'fact_lots', 'TEXT'], ['order_items', 'lots', "TEXT NOT NULL DEFAULT '[]'"],
   ['orders', 'void_at', 'TEXT'], ['orders', 'void_by', 'TEXT'], ['orders', 'void_reason', 'TEXT'], ['orders', 'void_order', 'TEXT'], ['payment_types', 'manual', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 

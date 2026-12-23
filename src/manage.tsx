@@ -5,7 +5,7 @@ import { del, num, post, type Any } from './lib.ts';
 import { Chips, Confirm, Empty, Field, Modal, SearchBox, Select, Tabs, Text, useAct, useApp, useCatalog, words } from './ui.tsx';
 
 /** Fields every product has. They are listed with the others, and cannot be changed. */
-const FIXED = ['Photo', 'Name', 'SKU', 'Barcode', 'Category', 'Brand', 'Supplier', 'Unit', 'Quantity', 'Supply price', 'Price', 'VAT, %', 'Description'];
+const FIXED = ['Photo', 'Name', 'SKU', 'Barcode', 'Category', 'Brand', 'Supplier', 'Unit', 'Quantity', 'Price', 'VAT, %', 'Description'];
 const KINDS = {
   categories: { tab: 'Categories', name: 'Category name', add: 'New category' },
   attributes: { tab: 'Attributes', name: 'Attribute name', add: 'New attribute' },

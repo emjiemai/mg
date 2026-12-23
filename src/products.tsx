@@ -27,26 +27,24 @@ export function Products() {
   // Choosing another shop redraws the page, so the filters are kept outside it.
   kept.open = more;
   const apply = (f: Filter, shopId: string) => { kept.filter = f; setFilter(f); if (shopId !== shop) setShop(shopId); };
-  const cost = can('products.cost');
   const many = (k: string) => num(cat.products.filter((p) => !p.is_variative && kinds[k]!(p)).length);
   const [stats, setStats] = useState(() => localStorage.getItem('stats') === '1'), [off, setOff] = useState<string[]>(() => JSON.parse(localStorage.getItem('cols-off') ?? '[]'));
   const flip = () => { localStorage.setItem('stats', stats ? '' : '1'); setStats(!stats); };
   const column = (key: string, on: boolean) => { const n = on ? off.filter((k) => k !== key) : [...off, key]; localStorage.setItem('cols-off', JSON.stringify(n)); setOff(n); };
   // The figures follow the search and filters. Stock sold below zero is not counted against the rest.
-  const total = (price?: 'supply' | 'retail') => rows.reduce((s, p) => s + (p.type === 'product' ? Math.max(0, p.qty) * (price ? p[price] ?? 0 : 1) : 0), 0);
+  const total = (price?: 'retail') => rows.reduce((s, p) => s + (p.type === 'product' ? Math.max(0, p.qty) * (price ? p[price] ?? 0 : 1) : 0), 0);
   const chosen = picked.size ? cat.products.filter((p) => picked.has(p.id)) : rows;
-  const excel = () => { const f = FIELDS.filter((x) => x !== 'supply' || cost); download('products', [f, ...chosen.map((p) => f.map((x) => (x === 'category' ? cats.get(p.category_id) : x === 'brand' ? brands.get(p.brand_id) : x === 'supplier' ? suppliers.get(p.supplier_id) : p[x])))]); };
+  const excel = () => { const f = FIELDS.filter((x) => x !== 'supply'); download('products', [f, ...chosen.map((p) => f.map((x) => (x === 'category' ? cats.get(p.category_id) : x === 'brand' ? brands.get(p.brand_id) : x === 'supplier' ? suppliers.get(p.supplier_id) : p[x])))]); };
   const cols: Col[] = [
     { key: 'photo', label: t('Photo'), render: (p) => <Photo id={p.photo} /> }, { key: 'name', label: t('Name'), render: (p) => <button className="link name" onClick={(e) => { e.stopPropagation(); setEdit(p); }}>{p.name}</button> },
     { key: 'sku', label: t('SKU'), wide: true, render: (p) => <span className="code">{p.sku || '—'}</span> }, { key: 'barcode', label: t('Barcode'), wide: true, render: (p) => p.barcode || '—' },
-    { key: 'category_id', label: t('Category'), wide: true, render: (p) => (cats.get(p.category_id) as string) ?? '—' }, { key: 'supplier_id', label: t('Supplier'), wide: true, render: (p) => (suppliers.get(p.supplier_id) as string) ?? '—' },
     { key: 'qty', label: t('Quantity'), right: true, render: (p) => (p.type !== 'product' ? '—' : <b className={p.qty <= p.min_stock ? 'neg' : ''}>{num(p.qty)}</b>) }, ...(boot.all_shops.length > 1 ? [{ key: 'qty_all', label: t('All shops'), right: true, wide: true, render: (p: Any) => (p.type !== 'product' ? '—' : num(p.qty_all)) }] : []),
-    ...(cost ? [{ key: 'supply', label: t('Supply price'), right: true, wide: true, render: (p: Any) => num(p.supply) }] : []), { key: 'retail', label: t('Price'), right: true, render: (p) => <b>{num(p.retail)}</b> }];
+    { key: 'retail', label: t('Price'), right: true, render: (p) => <b>{num(p.retail)}</b> }];
   return <Page title={t('Catalog')} actions={<>
     <button className="btn flat" aria-expanded={stats} onClick={flip}>{stats ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}{t(stats ? 'Hide statistics' : 'Show statistics')}</button>
     <button className="btn square" aria-pressed={show === 'archived'} aria-label={t('Inactive')} title={t('Inactive')} onClick={() => setShow(show === 'archived' ? 'all' : 'archived')}><Archive size={18} aria-hidden /></button>
     <button className="btn square" aria-label={t('Manage catalog')} title={t('Manage catalog')} onClick={() => go('products/manage')}><SlidersHorizontal size={18} aria-hidden /></button></>}>
-    {stats && <dl className="tiles">{([[Boxes, 'Items', num(rows.length), 'pcs'], [Box, 'Units in stock', num(total()), 'units'], ...(cost ? [[Banknote, 'Total at supply price', short(total('supply')), 'UZS']] : []), [Banknote, 'Total at sale price', short(total('retail')), 'UZS']] as [any, string, string, string][]).map(([Icon, label, v, unit]) => <div key={label}><Icon size={20} aria-hidden /><dt>{t(label)}</dt><dd>{v} <small>{t(unit)}</small></dd></div>)}</dl>}
+    {stats && <dl className="tiles">{([[Boxes, 'Items', num(rows.length), 'pcs'], [Box, 'Units in stock', num(total()), 'units'], [Banknote, 'Total at sale price', short(total('retail')), 'UZS']] as [any, string, string, string][]).map(([Icon, label, v, unit]) => <div key={label}><Icon size={20} aria-hidden /><dt>{t(label)}</dt><dd>{v} <small>{t(unit)}</small></dd></div>)}</dl>}
     <div className="chips counts" role="group" aria-label={t('Show')}>{([['all', 'All'], ['active', 'Active'], ['archived', 'Inactive'], ['low', 'Running low'], ['zero', 'Out of stock']] as const).map(([k, l]) => <button key={k} aria-pressed={show === k} onClick={() => setShow(k)}>{t(l)} ({many(k)})</button>)}</div>
     <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Name, SKU or barcode')} />
       <button className="btn" aria-expanded={more} onClick={() => setMore(!more)}><ListFilter size={18} aria-hidden />{t('Filters')}{more ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}</button>

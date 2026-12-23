@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, ChevronLeft, CreditCard, HandCoins, History, MessageSquarePlus, Minus, Pause, QrCode, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
-import { priceCart, typedOnly, type Manual, type Promo } from '../shared/pricing.ts';
+import { priceCart, typedOnly, type Manual, type Promo, type Quote } from '../shared/pricing.ts';
 import { t } from './i18n.ts';
 import { ApiError, dateTime, del, enqueue, get, load, localDay, num, post, q3, qs, store, uuid, type Any } from './lib.ts';
 import { Confirm, Empty, Field, Loading, matches, Modal, Money, Photo, Qty, ScanButton, Scanner, Select, Tabs, Text, useAct, useApp, words, outcome } from './ui.tsx';
 import { CustomerForm } from './customers.tsx';
 import { printReceipt } from './print.tsx';
+import { lotsOut, lotText, Numbers, type Lot } from './numbers.tsx';
 
-type Line = { product_id: string; qty: number | ''; seller_id?: string; manual?: Manual | null };
-export type Cart = { ref: string; lines: Line[]; customer: Any | null; promo: string; manual: Manual | null; comment: string; held_id?: string | null; returns?: { number: number; items: { item_id: string; qty: number; name: string }[] } | null };
+type Line = { product_id: string; qty: number | ''; lots?: Lot[]; seller_id?: string; manual?: Manual | null };
+export type Cart = { ref: string; lines: Line[]; customer: Any | null; promo: string; manual: Manual | null; comment: string; held_id?: string | null; returns?: { number: number; items: { item_id: string; qty: number; name: string; lots?: Lot[] }[] } | null };
 export const newCart = (): Cart => ({ ref: uuid(), lines: [], customer: null, promo: '', manual: null, comment: '' });
 type Catalog = { shop: string; products: Any[]; promos: Promo[]; at: string };
 
@@ -36,15 +37,18 @@ export function Pos() {
   const by = useMemo(() => new Map((cat?.products ?? []).map((p) => [p.id, p])), [cat]);
   const stocked = (p: Any) => (p.type === 'product' ? q3(p.qty - p.held) : null);
   const lines = cart.lines.filter((l) => by.has(l.product_id));
-  const local = useMemo(() => priceCart(lines.map((l) => { const p = by.get(l.product_id)!; return { product_id: p.id, parent_id: p.parent_id, category_id: p.category_id, qty: Number(l.qty) || 0, price: p.retail, manual: l.manual }; }),
-    { promos: typedOnly(cat?.promos ?? []), shopId: shop, now: new Date().toISOString(), code: cart.promo, cartManual: cart.manual }), [cart, by, cat, shop]);
+  // full: before the discount on the whole receipt, which is what the cashier takes the sum to pay from.
+  const [local, full] = useMemo(() => [cart.manual, null].map((cartManual) => priceCart(lines.map((l) => { const p = by.get(l.product_id)!; return { product_id: p.id, parent_id: p.parent_id, category_id: p.category_id, qty: Number(l.qty) || 0, price: p.retail, manual: l.manual }; }),
+    { promos: typedOnly(cat?.promos ?? []), shopId: shop, now: new Date().toISOString(), code: cart.promo, cartManual })) as [Quote, Quote], [cart, by, cat, shop]);
   const saleBody = () => ({
     client_ref: cart.ref, cashbox_id: till?.id, held_id: cart.held_id, customer_id: cart.customer?.id ?? null, promo_code: cart.promo || null, comment: cart.comment, cart_manual: cart.manual,
-    lines: lines.map((l) => ({ product_id: l.product_id, qty: Number(l.qty), seller_id: l.seller_id || boot.user.id, manual: l.manual ?? null })), returns: cart.returns?.items.map(({ item_id, qty }) => ({ item_id, qty })) ?? [],
+    lines: lines.map((l) => ({ product_id: l.product_id, qty: Number(l.qty), seller_id: l.seller_id || boot.user.id, manual: l.manual ?? null, lots: lotsOut(by.get(l.product_id)!, Number(l.qty), l.lots).lots })), returns: cart.returns?.items.map(({ item_id, qty, lots }) => ({ item_id, qty, lots })) ?? [],
   });
   const badQty = lines.some((l) => !(Number(l.qty) > 0));
   // More than the shop has cannot be sold, with or without a connection. A held receipt has its goods reserved, and an exchange first puts goods back, so those are left to the server.
   const short = cart.held_id || cart.returns ? [] : lines.map((l) => by.get(l.product_id)!).filter((p, i) => { const left = stocked(p); return left !== null && Number(lines[i]!.qty) > left; }), shortKey = short.map((p) => p.id).join();
+  // An exchange may put back the very number that is sold again, so there the server decides.
+  const unnamed = cart.returns ? [] : lines.filter((l) => !lotsOut(by.get(l.product_id)!, Number(l.qty), l.lots).ok).map((l) => by.get(l.product_id)!);
   // Goods may have arrived since the list was loaded, so it is loaded again before the cashier is turned away.
   useEffect(() => { if (shortKey && online) void refresh(); }, [shortKey]);
   // The server has the last word on what is due.
@@ -65,7 +69,18 @@ export function Pos() {
   };
   const setLineAt = (id: string, x: Partial<Line>) => setCart((c) => ({ ...c, lines: c.lines.map((l) => (l.product_id === id ? { ...l, ...x } : l)) }));
   const remove = (id: string) => setCart((c) => ({ ...c, lines: c.lines.filter((l) => l.product_id !== id) }));
-  const scan = (code: string) => { const p = cat?.products.find((x) => x.barcode === code.trim() && !x.is_variative && !x.archived); if (p) { add(p); setQ(''); } return !!p; };
+  const scan = (code: string) => {
+    // A scanned serial or batch number names both the product and the unit.
+    const own = cat?.products.find((x) => !x.archived && x.lots?.some((l: Lot) => l.code === code.trim()));
+    if (own && !cat!.products.some((x) => x.barcode === code.trim())) {
+      const has = cart.lines.find((l) => l.product_id === own.id), was = has?.lots ?? [], at = was.find((l) => l.code === code.trim());
+      setQ('');
+      if (at && own.series === 1) { toast(`${t('This number is already in the list')}: ${code.trim()}`, true); return true; }
+      const lots = at ? was.map((l) => (l === at ? { ...l, qty: q3(l.qty + 1) } : l)) : [...was, { code: code.trim(), qty: 1 }], qty = Math.max(Number(has?.qty) || 0, q3(lots.reduce((s, l) => s + l.qty, 0)));
+      if (has) setLineAt(own.id, { lots, qty }); else setCart((c) => ({ ...c, lines: [...c.lines, { product_id: own.id, qty, lots }] }));
+      return true;
+    }
+    const p = cat?.products.find((x) => x.barcode === code.trim() && !x.is_variative && !x.archived); if (p) { add(p); setQ(''); } return !!p; };
 
   const hits = useMemo(() => {
     const w = words(q);
@@ -76,7 +91,7 @@ export function Pos() {
   if (!till) return <Empty>{t('This shop has no till. Add one in Settings.')}</Empty>;
 
   const count = q3(lines.reduce((s, l) => s + (Number(l.qty) || 0), 0));
-  const canPay = (lines.length > 0 || !!cart.returns) && !(cart.returns && !cart.comment.trim()) && !badQty && !short.length && !quoteErr && due !== null && (!online || !!quote);
+  const canPay = (lines.length > 0 || !!cart.returns) && !(cart.returns && !cart.comment.trim()) && !badQty && !short.length && !unnamed.length && !quoteErr && due !== null && (!online || !!quote);
   const holding = lines.length > 0 && !cart.returns;
   const pick = (p: Any) => { add(p); setQ(''); box.current?.focus(); };
   const rebateType = cart.manual?.type ?? 'percent';
@@ -106,7 +121,7 @@ export function Pos() {
               return (
                 <li key={l.product_id}>
                   <Photo id={p.photo} />
-                  <button className="line-name" onClick={() => setLine(i)}><span>{p.name}</span><small>{num(p.retail)}{x.base !== x.total && <em> −{num(x.base - x.total)}</em>}{left !== null && Number(l.qty) > left && !cart.held_id && <strong> {t('In stock')}: {num(left)}</strong>}</small></button>
+                  <button className="line-name" onClick={() => setLine(i)}><span>{p.name}</span><small>{num(p.retail)}{x.base !== x.total && <em> −{num(x.base - x.total)}</em>}{left !== null && Number(l.qty) > left && !cart.held_id && <strong> {t('In stock')}: {num(left)}</strong>}{p.series > 0 && (() => { const out = lotsOut(p, Number(l.qty), l.lots); return <>{out.lots.length > 0 && <span> · {lotText(out.lots)}</span>}{!out.ok && <strong> {t('Choose the numbers')}</strong>}</>; })()}</small></button>
                   <div className="stepper"><button aria-label={t('Less')} onClick={() => (Number(l.qty) > 1 ? setLineAt(p.id, { qty: q3(Number(l.qty) - 1) }) : remove(p.id))}>{Number(l.qty) > 1 ? <Minus size={16} /> : <Trash2 size={16} />}</button><Qty aria-label={`${t('Quantity')}: ${p.name}`} value={l.qty} divisible={!!p.divisible} onChange={(qty) => setLineAt(p.id, { qty })} /><button aria-label={t('More of this')} onClick={() => setLineAt(p.id, { qty: q3(Number(l.qty || 0) + 1) })}><Plus size={16} /></button></div>
                   <b className="sum">{num(x.total)}</b>
                 </li>
@@ -121,7 +136,7 @@ export function Pos() {
         <div className="row"><button ref={client} className="btn grow left" onClick={() => setDlg('customer')}><UserRound size={18} aria-hidden /><span className="cut">{cart.customer ? cart.customer.name : t('Name, phone or card')}</span>{!!cart.customer && cart.customer.loyalty?.percent > 0 && <small>{cart.customer.loyalty.percent}%</small>}</button>
           {cart.customer && <button className="icon" aria-label={t('Remove customer')} onClick={() => setCart({ ...cart, customer: null })}><X size={18} /></button>}</div>
         <div className="box-head"><span>{t('Discount')} <kbd>K</kbd></span><button className="link" onClick={() => setDlg('discount')}>{cart.promo || t('Promo code')}</button></div>
-        {can('sales.discount') && <><div className="row"><input ref={rebate} className="grow" inputMode="decimal" aria-label={t('Discount')} placeholder={t('Enter a discount')} value={cart.manual?.value || ''} onChange={(e) => { const v = Number(e.target.value.replace(/\D/g, '')); setCart({ ...cart, manual: v ? { type: rebateType, value: rebateType === 'percent' ? Math.min(100, v) : v } : null }); }} />
+        {can('sales.discount') && <><div className="row">{rebateType === 'amount' ? <SumToPay inputRef={rebate} className="grow" before={full.total} off={cart.manual?.value ?? 0} onChange={(value) => setCart({ ...cart, manual: { type: 'amount', value } })} /> : <input ref={rebate} className="grow" inputMode="decimal" aria-label={t('Discount')} placeholder={t('Enter a discount')} value={cart.manual?.value || ''} onChange={(e) => { const v = Number(e.target.value.replace(/\D/g, '')); setCart({ ...cart, manual: v ? { type: rebateType, value: Math.min(100, v) } : null }); }} />}
           <Tabs value={rebateType} onChange={(type) => setCart({ ...cart, manual: { type: type as Manual['type'], value: 0 } })} items={[['percent', '%'], ['amount', 'UZS']]} /></div>
         <div className="quick">{[15, 30, 50, 75].map((v) => <button key={v} aria-pressed={rebateType === 'percent' && cart.manual?.value === v} onClick={() => setCart({ ...cart, manual: cart.manual?.type === 'percent' && cart.manual.value === v ? null : { type: 'percent', value: v } })}>{v}%</button>)}</div></>}
         <button className="btn note-btn" onClick={() => setDlg('discount')}><MessageSquarePlus size={18} aria-hidden /><span className="cut">{cart.comment || t('Add a note')}</span></button>
@@ -129,6 +144,7 @@ export function Pos() {
           <dl><div><dt>{t('Subtotal')}</dt><dd>{num(local.subtotal)} UZS</dd></div><div><dt>{t('Discount')}</dt><dd>{num(local.discount)} UZS</dd></div>
             {!!quote && quote.returned > 0 && <div><dt>{t('Returned goods')}</dt><dd>−{num(quote.returned)}</dd></div>}{!!quote && quote.returned_cashback > 0 && <div><dt>{t('Back to cashback')}</dt><dd>{num(quote.returned_cashback)}</dd></div>}{!!quote && quote.returned_debt > 0 && <div><dt>{t('Taken off the debt')}</dt><dd>{num(quote.returned_debt)}</dd></div>}</dl>
           {short.map((p) => <p className="error" role="alert" key={p.id}>{t(`Not enough stock: ${p.name} (available ${Math.max(0, stocked(p)!)})`)}</p>)}
+          {!short.length && unnamed.map((p) => <p className="error" role="alert" key={p.id}>{t(`Enter the numbers: ${p.name}`)} <button className="link" onClick={() => setLine(lines.findIndex((l) => l.product_id === p.id))}>{t('Choose the numbers')}</button></p>)}
           {quoteErr && <p className="error" role="alert">{t(quoteErr)}</p>}
           <button className="btn primary pay" disabled={!canPay} onClick={() => setDlg('pay')}><span>{t(due !== null && due < 0 ? 'Give back' : 'Pay')} <kbd>L</kbd></span><b>{due === null ? '…' : num(Math.abs(due))} UZS</b></button>
           <button className="btn hold" disabled={!holding || !online} onClick={() => setDlg('hold')}><Pause size={16} aria-hidden />{t('Hold')} <kbd>O</kbd></button>
@@ -138,7 +154,7 @@ export function Pos() {
       {dlg === 'scan' && <Scanner onClose={() => setDlg(null)} onCode={(c) => { setDlg(null); if (!scan(c)) toast(`${t('Nothing found')}: ${c}`, true); }} />}
       {dlg === 'clear' && <Confirm text={t('Clear this receipt?')} yes={t('Clear')} onClose={() => setDlg(null)} onYes={() => setCart(newCart())} />}
       {dlg === 'customer' && <PickCustomer onClose={() => setDlg(null)} onPick={(customer) => { setCart({ ...cart, customer }); setDlg(null); }} />}
-      {dlg === 'discount' && <Discount cart={cart} onClose={() => setDlg(null)} onSave={(x) => { setCart({ ...cart, ...x }); setDlg(null); }} />}
+      {dlg === 'discount' && <Discount cart={cart} before={full.total} onClose={() => setDlg(null)} onSave={(x) => { setCart({ ...cart, ...x }); setDlg(null); }} />}
       {dlg === 'pay' && due !== null && <Pay due={due} cart={cart} quote={quote} shopName={boot.all_shops.find((x: Any) => x.id === shop)?.name ?? ''} items={lines.map((l, i) => ({ name: by.get(l.product_id)!.name, price: by.get(l.product_id)!.retail, qty: Number(l.qty) || 0, total: local.lines[i]!.total }))} onClose={() => setDlg(null)} onHold={lines.length && !cart.returns && online ? () => setDlg('hold') : undefined} onPay={async (pay) => {
         const body = { ...saleBody(), ...pay };
         const finish = () => { setCart(newCart()); setDlg(null); void refresh(); setTimeout(() => box.current?.focus(), 50); };
@@ -147,7 +163,7 @@ export function Pos() {
           if (!(e as ApiError).offline || cart.returns || pay.cashback || pay.gift || pay.debt) throw e;
           await enqueue({ sale: { ...body, lines: body.lines.map((l) => ({ ...l, price: by.get(l.product_id)!.retail })), offline: { at: new Date().toISOString() } }, user_id: boot.user.id, total: due });
           const sold = new Map(lines.map((l) => [l.product_id, Number(l.qty)]));
-          const next = { ...cat, products: cat.products.map((p) => (sold.has(p.id) && p.type === 'product' ? { ...p, qty: q3(p.qty - sold.get(p.id)!) } : p)) };
+          const next = { ...cat, products: cat.products.map((p) => (sold.has(p.id) && p.type === 'product' ? { ...p, qty: q3(p.qty - sold.get(p.id)!), lots: (p.lots ?? []).map((x: Lot) => ({ ...x, qty: q3(x.qty - (body.lines.find((l) => l.product_id === p.id)?.lots.find((y) => y.code === x.code)?.qty ?? 0)) })).filter((x: Lot) => x.qty > 0) } : p)) };
           setCat(next); await store(`catalog:${shop}`, next).catch(() => {});
           dispatchEvent(new Event('sale-queued')); setCart(newCart()); setDlg(null);
           return { id: null, number: null };
@@ -155,7 +171,7 @@ export function Pos() {
       }} />}
       {dlg === 'hold' && <Hold cart={cart} shop={shop} onClose={() => setDlg(null)} onDone={() => { setCart(newCart()); setDlg(null); void refresh(); }} />}
       {dlg === 'held' && <Held shop={shop} onClose={() => setDlg(null)} onPick={(h) => { setCart({ ...newCart(), ...h.cart, held_id: h.id, ref: uuid() }); setDlg(null); }} />}
-      {line !== null && lines[line] && <LineEdit line={lines[line]} product={by.get(lines[line].product_id)!} onClose={() => setLine(null)} onSave={(x) => { setLineAt(lines[line].product_id, x); setLine(null); }} />}
+      {line !== null && lines[line] && <LineEdit line={lines[line]} before={full.lines[line]!.total + full.lines[line]!.manual} product={by.get(lines[line].product_id)!} onClose={() => setLine(null)} onSave={(x) => { setLineAt(lines[line].product_id, x); setLine(null); }} />}
     </div>
   );
 }
@@ -171,24 +187,31 @@ function PickCustomer({ onPick, onClose }: { onPick: (c: Any) => void; onClose: 
   </Modal>;
 }
 
-function ManualInput({ value, onChange }: { value: Manual | null | undefined; onChange: (m: Manual | null) => void }) {
-  const type = value?.type ?? 'percent';
-  return <div className="row"><Select aria-label={t('Discount type')} value={type} options={[{ id: 'percent', name: '%' }, { id: 'amount', name: t('Sum') }]} onChange={(v) => onChange({ type: v as any, value: 0 })} />
-    {type === 'percent' ? <Qty aria-label={t('Discount')} value={value?.value || ''} onChange={(v) => onChange(v ? { type, value: Math.min(100, v) } : null)} /> : <Money aria-label={t('Discount')} value={value?.value || ''} onChange={(v) => onChange(v ? { type, value: v } : null)} />}</div>;
+/** A discount typed the way it is agreed: the cashier writes what the customer pays, and the rest is the discount. The discount is what is kept, so goods added later are not given away. */
+function SumToPay({ before, off, onChange, inputRef, className = '' }: { before: number; off: number; onChange: (off: number) => void; inputRef?: React.Ref<HTMLInputElement>; className?: string }) {
+  const [typed, setTyped] = useState<number | '' | null>(null), shown = typed ?? (off ? Math.max(0, before - off) : '');
+  return <input ref={inputRef} inputMode="numeric" autoComplete="off" className={`num ${className}`} aria-label={t('Sum to pay')} placeholder={t('Sum to pay')} value={shown === '' ? '' : num(shown)} onFocus={(e) => e.target.select()} onBlur={() => setTyped(null)}
+    onChange={(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 13), v = d ? Number(d) : ''; setTyped(v); onChange(v === '' ? 0 : Math.max(0, before - v)); }} />;
 }
-function Discount({ cart, onSave, onClose }: { cart: Cart; onSave: (x: Partial<Cart>) => void; onClose: () => void }) {
+function ManualInput({ value, before, onChange }: { value: Manual | null | undefined; before: number; onChange: (m: Manual | null) => void }) {
+  const type = value?.type ?? 'percent';
+  return <div className="row"><Select aria-label={t('Discount type')} value={type} options={[{ id: 'percent', name: '%' }, { id: 'amount', name: 'UZS' }]} onChange={(v) => onChange({ type: v as any, value: 0 })} />
+    {type === 'percent' ? <Qty aria-label={t('Discount')} value={value?.value || ''} onChange={(v) => onChange(v ? { type, value: Math.min(100, v) } : null)} /> : <SumToPay before={before} off={value?.value ?? 0} onChange={(v) => onChange({ type, value: v })} />}</div>;
+}
+function Discount({ cart, before, onSave, onClose }: { cart: Cart; before: number; onSave: (x: Partial<Cart>) => void; onClose: () => void }) {
   const { can } = useApp(), [m, setM] = useState(cart.manual), [promo, setPromo] = useState(cart.promo), [comment, setComment] = useState(cart.comment);
   return <Modal title={t('Discount')} onClose={onClose} footer={<button className="btn primary" onClick={() => onSave({ manual: m?.value ? m : null, promo: promo.trim(), comment })}>{t('Apply')}</button>}>
     <Field label={t('Promo code')}><Text value={promo} onChange={setPromo} autoCapitalize="characters" /></Field>
-    {can('sales.discount') && <Field label={t('Discount on the whole receipt')}><ManualInput value={m} onChange={setM} /></Field>}
+    {can('sales.discount') && <Field label={t('Discount on the whole receipt')}><ManualInput before={before} value={m} onChange={setM} /></Field>}
     <Field label={t('Comment')}><Text value={comment} onChange={setComment} /></Field>
   </Modal>;
 }
-function LineEdit({ line, product, onSave, onClose }: { line: Line; product: Any; onSave: (x: Partial<Line>) => void; onClose: () => void }) {
-  const { boot, can } = useApp(), [m, setM] = useState(line.manual), [seller, setSeller] = useState(line.seller_id ?? boot.user.id);
-  return <Modal title={product.name} onClose={onClose} footer={<button className="btn primary" onClick={() => onSave({ manual: m?.value ? m : null, seller_id: seller })}>{t('Apply')}</button>}>
+function LineEdit({ line, before, product, onSave, onClose }: { line: Line; before: number; product: Any; onSave: (x: Partial<Line>) => void; onClose: () => void }) {
+  const { boot, can } = useApp(), [m, setM] = useState(line.manual), [seller, setSeller] = useState(line.seller_id ?? boot.user.id), [lots, setLots] = useState<Lot[]>(() => lotsOut(product, Number(line.qty), line.lots).lots);
+  return <Modal title={product.name} onClose={onClose} footer={<button className="btn primary" onClick={() => onSave({ manual: m?.value ? m : null, seller_id: seller, ...(product.series ? { lots } : {}) })}>{t('Apply')}</button>}>
+    {product.series > 0 && <Numbers series={product.series} divisible={!!product.divisible} qty={Number(line.qty) || 0} from={product.lots ?? []} value={lots} onChange={setLots} />}
     <Field label={t('Seller')}><Select value={seller} onChange={setSeller} options={boot.users} /></Field>
-    {can('sales.discount') && <Field label={t('Discount on this item')}><ManualInput value={m} onChange={setM} /></Field>}
+    {can('sales.discount') && <Field label={t('Discount on this item')}><ManualInput before={before} value={m} onChange={setM} /></Field>}
   </Modal>;
 }
 function Hold({ cart, shop, onDone, onClose }: { cart: Cart; shop: string; onDone: () => void; onClose: () => void }) {

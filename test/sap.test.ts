@@ -9,6 +9,7 @@ import * as c from '../server/core.ts';
 import { missingFields, Sap, SapClient } from '../server/sap.ts';
 import { practiceMetadata, practiceSap } from '../server/sap-practice.ts';
 import { createApp } from '../server/app.ts';
+import { ALL_PERMISSIONS } from '../shared/permissions.ts';
 import { localDay, REPORTS } from '../server/reports.ts';
 
 const LOGIN = { url: 'http://sap.invalid', company: 'T', user: 'u', password: 'p' };
@@ -75,7 +76,7 @@ test('a wrong sale is cancelled with a reason, never deleted, and everything goe
   const o = x.sell({ lines: [{ product_id: p, qty: 3 }], payments: [{ payment_type_id: x.cash, amount: 1000 }, { payment_type_id: x.card, amount: 2000 }] });
   await x.send(); assert.equal(qty(), 7);
   assert.throws(() => c.voidSale(x.db, x.u, o.id, { reason: '  ' }), /Write the reason/);
-  assert.throws(() => c.voidSale(x.db, { ...x.u, is_owner: false, permissions: ['sales.sell'], shop_ids: [x.s] }, o.id, { reason: 'no right' }), /permission/);
+  assert.throws(() => c.voidSale(x.db, { ...x.u, is_owner: false, permissions: ALL_PERMISSIONS, shop_ids: [x.s] }, o.id, { reason: 'no right' }), /Only the owner/);
   assert.equal(qty(), 7);
   const back = c.voidSale(x.db, x.u, o.id, { reason: ' Wrong product ' });
   assert.equal(qty(), 10); assert.deepEqual(money(), []);
@@ -256,4 +257,53 @@ test('a file from the first version gets the new columns and keeps its data', ()
     const old = new DatabaseSync(file); old.exec("CREATE TABLE shops(id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT DEFAULT '', phone TEXT DEFAULT '', area REAL DEFAULT 0, active INTEGER DEFAULT 1); INSERT INTO shops(id,name) VALUES('1','Old')"); old.close();
     for (let i = 0; i < 2; i++) { const db = new Db(file); assert.deepEqual([db.get('SELECT name, sap_code FROM shops')!.name, db.get('SELECT sap_code FROM shops')!.sap_code], ['Old', null]); db.raw.close(); }
   } finally { for (const e of ['', '-wal', '-shm']) rmSync(file + e, { force: true }); }
+});
+
+test('serial and batch numbers reach SAP on every kind of line', async () => {
+  const x = setup(), make = (series: number, code: string, lots: c.Lot[], qty: number) => {
+    const p = c.saveProduct(x.db, x.u, { name: code, retail: 1000, supply: 400, series }); x.db.update('products', p, { sap_code: code });
+    c.advanceDocument(x.db, x.u, c.saveDocument(x.db, x.u, { type: 'import', shop_id: x.s, items: [{ product_id: p, qty, supply: 400, lots }] }), 'finish'); return p;
+  };
+  const s = make(1, 'S1', [{ code: 'A', qty: 1 }, { code: 'B', qty: 1 }], 2), b = make(2, 'B1', [{ code: 'L1', qty: 5 }], 5);
+  const o = x.sell({ lines: [{ product_id: s, qty: 1, lots: [{ code: 'B', qty: 1 }] }, { product_id: b, qty: 2, lots: [{ code: 'L1', qty: 2 }] }], payments: [{ payment_type_id: x.cash, amount: 3000 }] });
+  x.sell({ comment: 'x', returns: [{ item_id: x.items(o.id)[1]!, qty: 1 }], payments: [{ payment_type_id: x.cash, amount: -1000 }] });
+  c.advanceDocument(x.db, x.u, c.saveDocument(x.db, x.u, { type: 'stocktaking', shop_id: x.s, items: [{ product_id: s, fact_qty: 0 }, { product_id: b, fact_qty: 3, fact_lots: [{ code: 'L1', qty: 3 }] }] }), 'finish');
+  await x.send(); allDone(x);
+  const nums = (k: string) => x.fake.docs[k]!.flatMap((d) => d.DocumentLines.map((l: any) => l.SerialNumbers ?? l.BatchNumbers));
+  const S = (v: string) => ({ InternalSerialNumber: v, Quantity: 1 }), B = (Quantity: number) => ({ BatchNumber: 'L1', Quantity });
+  assert.deepEqual(nums('InventoryGenEntries'), [[S('A'), S('B')], [B(5)]]);
+  const own = (v: string) => ({ InternalSerialNumber: v, SystemSerialNumber: x.fake.numbers.find((y) => y.DistNumber === v)!.SysNumber, Quantity: 1 });
+  assert.deepEqual(nums('Invoices'), [[own('B')], [B(2)]]);
+  assert.deepEqual(nums('CreditNotes'), [[B(1)]]);
+  assert.deepEqual(nums('InventoryGenExits'), [[own('A')], [B(1)]]);
+  assert.deepEqual(x.fake.numbers.filter((y) => y.Quantity).map((y) => [y.DistNumber, y.Quantity]), [['L1', 3]]);
+});
+test('numbers come from SAP, and nothing sold but not yet sent comes back', async () => {
+  const x = setup(), s = x.add('Watch', 1000, 'S1', 2), b = x.add('Soap', 1000, 'B1', 1), plain = x.add('Plain', 1000, 'P1', 4); await x.send(); allDone(x);
+  const lots = (p: string) => c.stockLots(x.db, p, x.s).map((l) => `${l.code}:${l.qty}`).join(' '), pay = (amount: number, payment_type_id = x.cash) => [{ payment_type_id, amount }];
+  const item = (ItemCode: string, a: string, z: string) => ({ ItemCode, ItemName: ItemCode, Valid: 'tYES', ItemPrices: [], ManageSerialNumbers: a, ManageBatchNumbers: z });
+  x.fake.items.push(item('S1', 'tYES', 'tNO'), item('B1', 'tNO', 'tYES'), item('P1', 'tNO', 'tNO'));
+  const put = (serial: boolean, ItemCode: string, DistNumber: string, SysNumber: number, Quantity = 1, WhsCode = '01') => x.fake.numbers.push({ serial, ItemCode, DistNumber, SysNumber, Quantity, WhsCode });
+  for (let i = 1; i <= 7; i++) put(true, 'S1', `W${i}`, 100 + i); // more than one page
+  put(true, 'S1', 'ELSEWHERE', 900, 1, '99'); put(false, 'B1', 'L1', 1, 6); put(false, 'B1', 'L2', 2, 2.5);
+  assert.deepEqual(await x.sap.pullNumbers(x.u), { products: 2, numbers: 9, changed: 2, left: [] });
+  assert.equal(lots(s), 'W1:1 W2:1 W3:1 W4:1 W5:1 W6:1 W7:1'); assert.equal(lots(b), 'L1:6 L2:2.5');
+  assert.deepEqual([s, b, plain].map((p) => c.stockQty(x.db, p, x.s)), [7, 8.5, 4]);
+  assert.equal(x.state().filter((r) => r.status === 'waiting').length, 0, 'loading sends nothing back');
+  assert.equal((await x.sap.pullNumbers(x.u)).changed, 0);
+  // Sold here while SAP is not told yet: W1 must stay sold.
+  const sell = (code: string, type = x.cash) => x.sell({ lines: [{ product_id: s, qty: 1, lots: [{ code, qty: 1 }] }], payments: pay(1000, type) });
+  sell('W1'); put(true, 'S1', 'W8', 108);
+  assert.deepEqual((await x.sap.pullNumbers(x.u)).left, ['Watch']); assert.ok(!lots(s).includes('W1') && !lots(s).includes('W8'));
+  await x.send(); allDone(x);
+  assert.equal(x.fake.docs.Invoices!.at(-1)!.DocumentLines[0].SerialNumbers[0].SystemSerialNumber, 101);
+  await x.sap.pullNumbers(x.u); assert.ok(!lots(s).includes('W1:') && lots(s).includes('W8:1'));
+  // Bank transfer: accounting enters it by hand, so SAP still shows W2.
+  sell('W2', x.db.get('SELECT id FROM payment_types WHERE manual=1')!.id);
+  assert.deepEqual((await x.sap.pullNumbers(x.u)).left, []); assert.ok(!lots(s).includes('W2:'));
+});
+test('a serial number SAP does not have stops the sale there with a clear reason', async () => {
+  const x = setup(), p = x.add('Watch', 1000, 'S1', 0 + 1); await x.send(); x.db.update('products', p, { series: 1 }); c.takeLots(x.db, x.u, x.db.get('SELECT * FROM products WHERE id=?', p)!, x.s, [{ code: 'NO', qty: 1 }]);
+  x.sell({ lines: [{ product_id: p, qty: 1, lots: [{ code: 'NO', qty: 1 }] }], payments: [{ payment_type_id: x.cash, amount: 1000 }] }); await x.send();
+  assert.deepEqual({ ...x.state().at(-1) }, { status: 'failed', error: 'SAP has no serial number NO: Watch' }); assert.equal(x.fake.docs.Invoices!.length, 0);
 });

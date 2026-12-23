@@ -3,6 +3,7 @@ import { CircleCheck, Circle, ImageUp, Plus, Star, Trash2, X } from 'lucide-reac
 import './screens.css';
 import { t } from './i18n.ts';
 import { dateTime, del, num, post, readPhoto, uuid, type Any, type NewPhoto } from './lib.ts';
+import { lotText, NumbersButton, type Lot } from './numbers.tsx';
 import { Check, Field, Loading, Modal, Money, Pager, ProductSearch, Qty, SearchBox, Select, Table, Text, outcome, useAct, useApp, useLoad, usePages, words } from './ui.tsx';
 
 export const UNITS = ['pcs', 'kg', 'g', 'm', 'l', 'pack'];
@@ -35,8 +36,8 @@ function Categories({ value, onChange }: { value: string | null; onChange: (id: 
 export function ProductForm({ initial, products, onClose, onSaved, onChanged }: { initial: Any; products: Any[]; onClose: () => void; onSaved: (id: string) => Promise<void>; onChanged: () => Promise<void> }) {
   const { boot, can, shop, toast, done } = useApp(), [ref] = useState(uuid), isNew = !initial.id, full = useLoad(isNew ? null : `/products/${initial.id}`), { act, busy } = useAct();
   const [d, setD] = useState<Any>({ ...initial, retail: initial.retail ?? '' }), [here, setHere] = useState(false), [part, setPart] = useState('main'), body = useRef<HTMLDivElement>(null);
-  const [vary, setVary] = useState(false), [attr, setAttr] = useState([{ name: t('Size'), values: '' }]), [parts, setParts] = useState<Any[] | null>(null), [fresh, setFresh] = useState<NewPhoto[]>([]), [over, setOver] = useState(false), [opening, setOpening] = useState<Record<string, number | ''>>({});
-  const set = (x: Any) => setD((o: Any) => ({ ...o, ...x })), edit = can('products.edit'), cost = can('products.cost'), goods = d.type === 'product';
+  const [vary, setVary] = useState(false), [attr, setAttr] = useState([{ name: t('Size'), values: '' }]), [parts, setParts] = useState<Any[] | null>(null), [fresh, setFresh] = useState<NewPhoto[]>([]), [over, setOver] = useState(false), [opening, setOpening] = useState<Record<string, number | ''>>({}), [openLots, setOpenLots] = useState<Record<string, Lot[]>>({});
+  const set = (x: Any) => setD((o: Any) => ({ ...o, ...x })), edit = can('products.edit'), goods = d.type === 'product';
   const list = parts ?? full.data?.parts?.map((p: Any) => ({ ...p })) ?? [];
   const combos = attr.filter((a) => a.name.trim() && a.values.trim()).reduce<Any[]>((acc, a) => acc.flatMap((x) => [...new Set(a.values.split(',').map((v) => v.trim()).filter(Boolean))].map((v) => ({ ...x, [a.name.trim()]: v }))), [{}]).filter((x) => Object.keys(x).length);
   const stocks = isNew && goods && !vary && can('stock.import');
@@ -52,7 +53,7 @@ export function ProductForm({ initial, products, onClose, onSaved, onChanged }: 
     for (const p of fresh) await post(`/products/${r.id}/photos`, p).catch((e) => wrong.push(`${t('Photo')}: ${t(e.message)}`));
     // Opening stock is an ordinary import, so it has a document, a history and reaches SAP like any other.
     if (stocks) for (const s of boot.shops) if (Number(opening[s.id]) > 0) {
-      try { const doc = await post('/documents', { type: 'import', shop_id: s.id, comment: `${t('Opening stock')}: ${d.name}`, items: [{ product_id: r.id, qty: opening[s.id], retail: send.retail }] }); const f = await post(`/documents/${doc.id}/finish`, {}); if (!sap || sap.status === 'done') sap = f.sap; }
+      try { const doc = await post('/documents', { type: 'import', shop_id: s.id, comment: `${t('Opening stock')}: ${d.name}`, items: [{ product_id: r.id, qty: opening[s.id], lots: openLots[s.id], retail: send.retail }] }); const f = await post(`/documents/${doc.id}/finish`, {}); if (!sap || sap.status === 'done') sap = f.sap; }
       catch (e) { wrong.push(`${t('Quantity')}, ${s.name}: ${t((e as Error).message)}`); }
     }
     await onSaved(r.id);
@@ -105,16 +106,16 @@ export function ProductForm({ initial, products, onClose, onSaved, onChanged }: 
             {edit && photos.length < 10 && <label className={`drop${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void pick(e.dataTransfer.files); }}><ImageUp size={30} aria-hidden /><b>{t('Drag photos here')}</b><span>{t('or click to choose')}</span><input type="file" accept="image/*" multiple disabled={busy} aria-label={t('Add photos')} onChange={(e) => { const el = e.target; void pick(el.files).then(() => { el.value = ''; }); }} /></label>}</div>}
           <Categories value={d.category_id ?? null} onChange={(category_id) => set({ category_id })} />
         </div>)}
-        {goods && section('series', 'Series', <div className="form"><Cards label={t('Series accounting')} value={d.series ? '1' : ''} onChange={(v) => set({ series: v ? 1 : 0 })} items={[['', t('Without series')], ['1', t('With series')]]} /></div>)}
+        {goods && section('series', 'Series', <div className="form"><Cards label={t('Series accounting')} value={String(d.series || '')} onChange={(v) => { set({ series: Number(v) }); setOpenLots({}); }} items={[['', t('Without numbers')], ['1', t('Serial number')], ['2', t('Batch number')]]} />{!!d.series && <p className="hint full">{t(d.series === 1 ? 'Every unit has its own number, entered when goods arrive and when they are sold.' : 'Many units share one number, entered when goods arrive and when they are sold.')}</p>}</div>)}
         {section('prices', 'Prices', <div className="form">
           <Field label={`${t('Price')} *`}><div className="with-unit"><Money value={d.retail} onChange={(retail) => set({ retail })} /><i>UZS</i></div></Field>
           {!isNew && boot.all_shops.length > 1 && <div className="checks"><Check label={t('Change the price only in the current shop')} value={here} onChange={setHere} /></div>}
         </div>)}
         {goods && (!isNew || stocks) && section('stock', 'Stock', <>
-          {stocks && <table className="opening"><thead><tr><th>{t('Shop')}</th><th>{t('Quantity')}</th></tr></thead><tbody>{boot.shops.map((s: Any) => <tr key={s.id}><td>{s.name}</td><td><div className="with-unit"><Qty divisible={!!d.divisible} placeholder="0" aria-label={`${t('Quantity')}: ${s.name}`} value={opening[s.id] ?? ''} onChange={(v) => setOpening({ ...opening, [s.id]: v })} /><i>{t(d.unit)}</i></div></td></tr>)}</tbody></table>}
+          {stocks && <table className="opening"><thead><tr><th>{t('Shop')}</th><th>{t('Quantity')}</th></tr></thead><tbody>{boot.shops.map((s: Any) => <tr key={s.id}><td>{s.name}</td><td><div className="with-unit"><Qty divisible={!!d.divisible} placeholder="0" aria-label={`${t('Quantity')}: ${s.name}`} value={opening[s.id] ?? ''} onChange={(v) => setOpening({ ...opening, [s.id]: v })} /><i>{t(d.unit)}</i></div>{!!d.series && Number(opening[s.id]) > 0 && <NumbersButton name={s.name} series={d.series} divisible={!!d.divisible} qty={Number(opening[s.id])} value={openLots[s.id] ?? []} onChange={(l) => setOpenLots({ ...openLots, [s.id]: l })} />}</td></tr>)}</tbody></table>}
           <div className="form"><Field label={t('Warn when stock is at or below')}><Qty value={d.min_stock ?? ''} onChange={(min_stock) => set({ min_stock })} /></Field></div>
           {!isNew && (!full.data ? <Loading error={full.error} retry={full.reload} /> : <>
-            <Table rows={full.data.shops} empty="" cols={[{ key: 'name', label: t('Shop') }, { key: 'qty', label: t('Quantity'), right: true, render: (r) => num(r.qty) }, ...(cost ? [{ key: 'supply', label: t('Supply price'), right: true, render: (r: Any) => num(r.supply) }] : []), { key: 'retail', label: t('Price'), right: true, render: (r) => num(r.retail) }]} />
+            <Table rows={full.data.shops} empty="" cols={[{ key: 'name', label: t('Shop') }, { key: 'qty', label: t('Quantity'), right: true, render: (r) => num(r.qty) }, ...(d.series ? [{ key: 'lots', label: t('Numbers'), render: (r: Any) => lotText(r.lots) || '—' }] : []), { key: 'retail', label: t('Price'), right: true, render: (r) => num(r.retail) }]} />
             <h3>{t('Movements')}</h3><Table rows={full.data.movements} empty={t('No movements yet')} cols={[{ key: 'at', label: t('Date'), render: (r) => dateTime(r.at) }, { key: 'kind', label: t('Operation'), render: (r) => t(`mv.${r.kind}`) }, { key: 'shop', label: t('Shop') }, { key: 'user', label: t('Employee'), wide: true }, { key: 'qty', label: t('Quantity'), right: true, render: (r) => <b className={r.qty < 0 ? 'neg' : 'pos-n'}>{r.qty > 0 ? '+' : ''}{num(r.qty)}</b> }]} /></>)}</>)}
         {section('traits', 'Characteristics', <div className="form two">
           <Field label={t('Brand')}><Select value={d.brand_id} onChange={(brand_id) => set({ brand_id })} options={boot.brands.filter((b: Any) => !b.deleted || b.id === d.brand_id)} empty={t('Choose')} /></Field>

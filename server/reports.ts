@@ -86,7 +86,7 @@ export const REPORTS: Record<string, { title: string; section: string; run: (db:
       const from = dayStart(r.from), to = dayEnd(r.to);
       const begin = new Map(stockAt(db, from, r.shops).map((x) => [x.product_id, x.qty])), end = new Map(stockAt(db, to, r.shops).map((x) => [x.product_id, x.qty]));
       const kinds = (...k: string[]) => `SUM(CASE WHEN kind IN(${k.map((x) => `'${x}'`).join(',')}) THEN qty ELSE 0 END)`;
-      const moved = new Map(db.all(`SELECT product_id, ${kinds('import', 'order')} came, ${kinds('order_return')} sent_back, ${kinds('transfer_in', 'transfer_back')} t_in, ${kinds('transfer_out')} t_out, ${kinds('sale')} sold, ${kinds('return')} returned, ${kinds('writeoff')} off, ${kinds('stocktaking')} counted
+      const moved = new Map(db.all(`SELECT product_id, ${kinds('import', 'order')} came, ${kinds('order_return')} sent_back, ${kinds('transfer_in', 'transfer_back')} t_in, ${kinds('transfer_out')} t_out, ${kinds('sale')} sold, ${kinds('return')} returned, ${kinds('writeoff')} off, ${kinds('stocktaking', 'sap')} counted
         FROM movements WHERE at>=? AND at<? AND shop_id IN(${marks(r.shops)}) GROUP BY product_id`, from, to, ...r.shops).map((x) => [x.product_id, x]));
       const days = Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
       const rows = db.all("SELECT p.id, p.name, p.sku, p.barcode, c.name category, b.name brand FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN brands b ON b.id=p.brand_id WHERE p.type='product' AND p.is_variative=0 ORDER BY p.name")

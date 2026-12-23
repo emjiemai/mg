@@ -80,3 +80,11 @@ td small { display: block; }
 .sale-cards .void b { text-decoration: line-through; opacity: .6; } .badge.VOID { background: #fde4e2; color: #8f1d17; }
 .void-note { margin: .6rem 0; padding: .8rem 1rem; border-radius: 14px; background: #fde4e2; color: #8f1d17; } .void-note p { margin: .2rem 0 0; overflow-wrap: anywhere; }
 .badge.BY_HAND { background: #fff0d6; color: #6f4300; }
+.sku { white-space: nowrap; }
+.checkout .row > .tabs { width: auto; flex: none; } .checkout .row > input { flex: 1; min-width: 0; }
+
+/* Serial and batch numbers */
+.numbers { display: grid; gap: .6rem; margin-bottom: 1rem; } .numbers p { margin: 0; } .numbers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; max-height: 40vh; overflow-y: auto; }
+.numbers li { display: flex; align-items: center; gap: .6rem; } .numbers li b { flex: 1; min-width: 0; overflow-wrap: anywhere; } .numbers .chips { flex-wrap: wrap; overflow: visible; }
+.numbers-btn { min-height: 34px; padding: 0 .7rem; font-size: .85rem; white-space: nowrap; } .numbers-btn.owed { color: var(--bad, #b42318); }
+td > .numbers-btn { display: flex; margin-top: .3rem; }

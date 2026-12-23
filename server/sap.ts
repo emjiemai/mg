@@ -2,7 +2,7 @@
 // core.ts puts work in sap_queue inside the same transaction as the sale, so nothing is lost while SAP is away.
 import { AppError, now, type Db, type Row } from './db.ts';
 import { localDay } from './reports.ts';
-import { ACCOUNT_OF, saveProduct, type User } from './core.ts';
+import { ACCOUNT_OF, BY_HAND, minusLots, readLots, saveProduct, takeLots, type Lot, type User } from './core.ts';
 
 /* ───────── Settings ───────── */
 
@@ -54,11 +54,19 @@ export class SapClient {
   async one(path: string): Promise<Row | null> {
     try { return (await (await this.call('GET', path)).json()) as Row; } catch (e) { if (e instanceof SapRefused && e.status === 404) return null; throw e; }
   }
-  async list(entity: string, q: Record<string, string>): Promise<Row[]> {
+  list(entity: string, q: Record<string, string>): Promise<Row[]> { return this.pages(`${entity}?${Object.entries(q).map(([k, v]) => `$${k}=${encodeURIComponent(v)}`).join('&')}`, 100); }
+  /** Runs a read-only query kept in SAP under this code, and saves it there the first time. */
+  async query([code, text]: readonly [string, string], params: Record<string, string> = {}): Promise<Row[]> {
+    const run = () => this.pages(`SQLQueries('${code}')/List?${Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(quoted(v))}`).join('&')}`, 1000);
+    try { return await run(); } catch (e) { if (!(e instanceof SapRefused) || e.status !== 404) throw e; }
+    await this.post('SQLQueries', { SqlCode: code, SqlName: code, SqlText: text });
+    return run();
+  }
+  private async pages(first: string, size: number): Promise<Row[]> {
     const out: Row[] = [];
-    let path: string | null = `${entity}?${Object.entries(q).map(([k, v]) => `$${k}=${encodeURIComponent(v)}`).join('&')}`;
+    let path: string | null = first;
     for (let page = 0; path && page < 2000; page++) {
-      const d = (await (await this.call('GET', path, undefined, { Prefer: 'odata.maxpagesize=100' })).json()) as Row;
+      const d = (await (await this.call('GET', path, undefined, { Prefer: `odata.maxpagesize=${size}` })).json()) as Row;
       out.push(...(d.value ?? []));
       const next: string | undefined = d['@odata.nextLink'] ?? d['odata.nextLink'];
       // Only the page address is taken from the answer: requests never go to another server.
@@ -74,18 +82,25 @@ async function message(r: Response): Promise<string> {
   try { const e = JSON.parse(text).error, m = e.message?.value ?? e.message; return `${m}${e.code ? ` (${e.code})` : ''}`; } catch { return `HTTP ${r.status}`; }
 }
 
+/** What is in stock by number. SAP has no ready list of this, so it is asked with queries on tables that its Service Layer opens by default. */
+const inStock = (qty: string, master: string) => `select t1.AbsEntry, t1.ItemCode, t1.WhsCode, t1.Quantity, t2.DistNumber from ${qty} t1 inner join ${master} t2 on t1.ItemCode = t2.ItemCode and t1.SysNumber = t2.SysNumber where t1.Quantity > 0 order by t1.AbsEntry`;
+export const QUERIES = {
+  serials: ['EMGPOS_SERIALS', inStock('OSRQ', 'OSRN')], batches: ['EMGPOS_BATCHES', inStock('OBTQ', 'OBTN')],
+  serial: ['EMGPOS_SERIAL', 'select SysNumber, DistNumber from OSRN where ItemCode = :item and DistNumber = :code order by SysNumber'],
+} as const;
+
 /** Everything EMG pos relies on, checked against the field list of the real SAP server. */
 const FIELDS: Record<string, string[]> = {
   Document: ['CardCode', 'DocDate', 'DocDueDate', 'TaxDate', 'NumAtCard', 'Comments', 'DocumentLines', 'DocEntry', 'DocNum', 'DocTotal'],
-  DocumentLine: ['ItemCode', 'Quantity', 'WarehouseCode', 'PriceAfterVAT', 'UnitPrice', 'VatGroup', 'AccountCode'],
+  DocumentLine: ['ItemCode', 'Quantity', 'WarehouseCode', 'PriceAfterVAT', 'UnitPrice', 'VatGroup', 'AccountCode', 'BatchNumbers', 'SerialNumbers'],
   Payment: ['DocType', 'CardCode', 'DocDate', 'Remarks', 'CashSum', 'CashAccount', 'TransferSum', 'TransferAccount', 'TransferDate', 'PaymentInvoices', 'DocEntry', 'DocNum'],
   PaymentInvoice: ['DocEntry', 'SumApplied', 'InvoiceType'],
   JournalEntry: ['Memo', 'ReferenceDate', 'DueDate', 'TaxDate', 'JournalEntryLines', 'JdtNum'],
   JournalEntryLine: ['AccountCode', 'Debit', 'Credit'],
   StockTransfer: ['DocDate', 'FromWarehouse', 'ToWarehouse', 'Comments', 'StockTransferLines', 'DocEntry', 'DocNum'],
-  StockTransferLine: ['ItemCode', 'Quantity', 'WarehouseCode', 'FromWarehouseCode'],
+  StockTransferLine: ['ItemCode', 'Quantity', 'WarehouseCode', 'FromWarehouseCode', 'BatchNumbers', 'SerialNumbers'],
   BusinessPartner: ['CardCode', 'CardName', 'CardType', 'Phone1'],
-  Item: ['ItemCode', 'ItemName', 'BarCode', 'Valid', 'SalesItem', 'ItemPrices', 'ItemWarehouseInfoCollection'],
+  Item: ['ItemCode', 'ItemName', 'BarCode', 'Valid', 'SalesItem', 'ItemPrices', 'ItemWarehouseInfoCollection', 'ManageSerialNumbers', 'ManageBatchNumbers'],
 };
 export function missingFields(xml: string): string[] {
   const out: string[] = [];
@@ -132,6 +147,26 @@ class Job {
 
   shop(id: string) { const s = this.db.get('SELECT * FROM shops WHERE id=?', id)!; return { ...s, whs: code(s.sap_code, 'shop', s.name) } as Row; }
   item(id: string) { const p = this.db.get('SELECT * FROM products WHERE id=?', id)!; return code(p.sap_code, 'product', p.name); }
+  /** The serial or batch numbers of a line. Without any, the line stays as it is, and SAP refuses it if the item needs them. A unit SAP already knows is named by SAP's own number as well: it demands that for goods going out. */
+  async numbers(product: string, lots: unknown, way: 'new' | 'out' | 'back'): Promise<Row> {
+    const l = readLots(lots);
+    if (!l.length) return {};
+    const p = this.db.get('SELECT * FROM products WHERE id=?', product)!;
+    if (p.series !== 1) return { BatchNumbers: l.map((x) => ({ BatchNumber: x.code, Quantity: x.qty })) };
+    const SerialNumbers: Row[] = [];
+    for (const x of l) {
+      const own = way === 'new' ? undefined : (await this.sap.query(QUERIES.serial, { item: this.item(product), code: x.code })).at(-1)?.SysNumber;
+      if (own === undefined && way === 'out') throw new AppError(`SAP has no serial number ${x.code}: ${p.name}`);
+      SerialNumbers.push({ InternalSerialNumber: x.code, ...(own === undefined ? {} : { SystemSerialNumber: own }), Quantity: 1 });
+    }
+    return { SerialNumbers };
+  }
+  /** Adds the numbers to lines made from the same records. */
+  async withNumbers(lines: Row[], from: Row[], lots: (i: Row) => unknown, way: 'new' | 'out' | 'back'): Promise<Row[]> {
+    const out: Row[] = [];
+    for (const [n, line] of lines.entries()) out.push({ ...line, ...(await this.numbers(from[n]!.product_id, lots(from[n]!), way)) });
+    return out;
+  }
   account(k: (typeof ACCOUNTS)[number]) { return code(this.cfg.accounts[k], 'account', ACCOUNT_NAMES[k]); }
   /** Where money of this kind lies: every branch has its own cash accounts, cards share one. */
   money(cashbox: string, type: string): { cash: boolean; account: string } {
@@ -175,7 +210,7 @@ class Job {
     const paid = [...transfer('PS', swap, 'clearing'), ...transfer('PC', o.cashback_used, 'cashback'), ...transfer('PG', gift, 'gift'), ...money(1)];
     const refunds = [...transfer('RS', swap, 'clearing'), ...transfer('RC', o.cashback_back, 'cashback'), ...money(-1).map((x) => ({ ...x, key: `R${x.key}` }))];
     const lines = (l: Row[]) => l.map((i) => ({ ItemCode: this.item(i.product_id), Quantity: i.qty, WarehouseCode: shop.whs, PriceAfterVAT: Math.round((i.total / i.qty) * 1e6) / 1e6, ...this.vat(i.vat_rate) }));
-    const soldLines = lines(sold), backLines = lines(back);
+    const soldLines = await this.withNumbers(lines(sold), sold, (i) => i.lots, this.steps.INV?.entry ? 'back' : 'out'), backLines = await this.withNumbers(lines(back), back, (i) => i.lots, 'back');
     // Everything above fails before SAP has got anything, so a missing code never leaves half a sale there.
     const card = o.customer_id && (owes(id) || owes(o.parent_id)) ? await this.customer(o.customer_id) : this.walkin(shop);
     const due = db.get('SELECT due_date FROM debts WHERE order_id=?', id)?.due_date;
@@ -224,22 +259,25 @@ class Job {
 
   async stock(id: string) {
     const d = this.db.get('SELECT * FROM documents WHERE id=?', id)!, date = localDay(Date.parse(d.finished_at)), shop = this.shop(d.shop_id), items = this.db.all('SELECT * FROM document_items WHERE doc_id=? ORDER BY rowid', id);
-    const got = (i: Row) => (d.type === 'order' || d.type === 'transfer' ? i.fact_qty ?? i.qty : i.qty) as number;
+    const got = (i: Row) => (d.type === 'order' || d.type === 'transfer' ? i.fact_qty ?? i.qty : i.qty) as number, codes = (i: Row) => i.fact_lots ?? i.lots, some = items.filter((i) => got(i) > 0);
     if (d.type === 'transfer') {
-      const to = this.shop(d.to_shop_id), lines = items.filter((i) => got(i) > 0).map((i) => ({ ItemCode: this.item(i.product_id), Quantity: got(i), WarehouseCode: to.whs, FromWarehouseCode: shop.whs }));
+      const to = this.shop(d.to_shop_id), lines = await this.withNumbers(some.map((i) => ({ ItemCode: this.item(i.product_id), Quantity: got(i), WarehouseCode: to.whs, FromWarehouseCode: shop.whs })), some, codes, 'out');
       if (lines.length) await this.make('TR', STOCK('StockTransfers'), { DocDate: date, FromWarehouse: shop.whs, ToWarehouse: to.whs, StockTransferLines: lines });
       return;
     }
     if (d.supplier_id && ['import', 'order', 'order_return'].includes(d.type)) {
       const s = this.db.get('SELECT * FROM suppliers WHERE id=?', d.supplier_id)!, card = code(s.sap_code, 'supplier', s.name), back = d.type === 'order_return';
-      const lines = items.filter((i) => got(i) > 0).map((i) => ({ ItemCode: this.item(i.product_id), Quantity: got(i), WarehouseCode: shop.whs, PriceAfterVAT: i.supply }));
+      const lines = await this.withNumbers(some.map((i) => ({ ItemCode: this.item(i.product_id), Quantity: got(i), WarehouseCode: shop.whs, PriceAfterVAT: i.supply })), some, codes, back ? 'out' : 'new');
       if (lines.length) await this.make(back ? 'PR' : 'GR', DOC(back ? 'PurchaseReturns' : 'PurchaseDeliveryNotes'), { CardCode: card, DocDate: date, DocDueDate: date, TaxDate: date, Comments: `EMG pos #${d.number}`, DocumentLines: lines });
       return;
     }
     const change = (i: Row) => (d.type === 'stocktaking' ? Math.round((i.fact_qty - i.qty) * 1000) / 1000 : d.type === 'writeoff' ? -i.qty : got(i));
     const list = items.map((i) => ({ i, n: change(i) })).filter((x) => x.n), account = list.length ? this.account('stock') : '';
+    // A count sends the numbers that were found, or that are gone.
+    const changed = (i: Row, n: number) => { const was = readLots(i.lots); if (d.type !== 'stocktaking') return was; if (i.fact_lots === null) return []; const found = readLots(i.fact_lots); return n > 0 ? minusLots(found, was) : minusLots(was, found); };
     const line = ({ i, n }: { i: Row; n: number }) => ({ ItemCode: this.item(i.product_id), Quantity: Math.abs(n), WarehouseCode: shop.whs, AccountCode: account, ...(n > 0 ? { UnitPrice: i.supply } : {}) });
-    const more = list.filter((x) => x.n > 0).map(line), less = list.filter((x) => x.n < 0).map(line);
+    const part = async (l: typeof list, way: 'new' | 'out') => this.withNumbers(l.map(line), l.map((x) => ({ ...x.i, n: x.n })), (i) => changed(i, i.n), way);
+    const more = await part(list.filter((x) => x.n > 0), 'new'), less = await part(list.filter((x) => x.n < 0), this.steps.GO?.entry ? 'new' : 'out');
     if (more.length) await this.make('GI', STOCK('InventoryGenEntries'), { DocDate: date, DocumentLines: more });
     if (less.length) await this.make('GO', STOCK('InventoryGenExits'), { DocDate: date, DocumentLines: less });
   }
@@ -311,6 +349,53 @@ export class Sap {
         this.db.audit(u.id, 'sap.pull', `${items.length}`);
       });
       return { ...r, total: items.length };
+    });
+  }
+  /**
+   * SAP says which products have serial or batch numbers and which numbers lie in each warehouse. The stock of those products becomes the same as in SAP.
+   * A product with work that SAP does not know about yet is left alone, or something already sold would come back.
+   */
+  pullNumbers(u: User) {
+    return this.ask(async (s) => {
+      const db = this.db, last = db.get('SELECT COALESCE(MAX(id),0) n FROM movements')!.n;
+      const items = new Map((await s.list('Items', { select: 'ItemCode,ManageSerialNumbers,ManageBatchNumbers', filter: "InventoryItem eq 'tYES'" })).map((x) => [String(x.ItemCode), x.ManageSerialNumbers === 'tYES' ? 1 : x.ManageBatchNumbers === 'tYES' ? 2 : 0]));
+      const there = new Map<string, Lot[]>();
+      for (const q of [QUERIES.serials, QUERIES.batches]) for (const x of await s.query(q)) {
+        const code = String(x.DistNumber ?? '').trim(), qty = Number(x.Quantity), key = `${x.ItemCode}\n${x.WhsCode}`, list = there.get(key) ?? [], same = list.find((l) => l.code === code);
+        if (!code || !(qty > 0)) throw new AppError('SAP sent a number without its code or quantity');
+        if (same) same.qty = Math.round((same.qty + qty) * 1000) / 1000; else list.push({ code, qty });
+        there.set(key, list);
+      }
+      const r = { products: 0, numbers: 0, changed: 0, left: [] as string[] };
+      db.tx(() => {
+        const unsent = new Set(db.all(`SELECT i.product_id id FROM sap_queue q JOIN order_items i ON i.order_id=q.ref_id WHERE q.kind='sale' AND q.status IN('waiting','failed')
+          UNION SELECT i.product_id FROM sap_queue q JOIN document_items i ON i.doc_id=q.ref_id WHERE q.kind='stock' AND q.status IN('waiting','failed')
+          UNION SELECT i.product_id FROM documents d JOIN document_items i ON i.doc_id=d.id WHERE d.type='transfer' AND d.status='sent' UNION SELECT product_id FROM movements WHERE id>?`, last).map((x) => x.id));
+        // Sales by bank transfer are entered in SAP by hand, nobody knows when.
+        const byHand = new Map<string, Map<string, number>>();
+        for (const x of db.all(`SELECT i.product_id, i.kind, i.lots FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.lots<>'[]' AND ${BY_HAND}`)) {
+          const m = byHand.get(x.product_id) ?? new Map<string, number>(); byHand.set(x.product_id, m);
+          for (const l of readLots(x.lots)) m.set(l.code, (m.get(l.code) ?? 0) + (x.kind === 'sale' ? l.qty : -l.qty));
+        }
+        // Two shops on one warehouse cannot be told apart in SAP.
+        const shops = db.all("SELECT id, sap_code FROM shops s WHERE COALESCE(sap_code,'')<>'' AND (SELECT COUNT(*) FROM shops x WHERE x.sap_code=s.sap_code)=1");
+        for (const p of db.all("SELECT * FROM products WHERE COALESCE(sap_code,'')<>'' AND type='product' AND is_variative=0 ORDER BY name")) {
+          const series = items.get(p.sap_code);
+          if (series === undefined || (!series && !p.series)) continue;
+          const out = [...(byHand.get(p.id) ?? [])].filter(([, n]) => n > 0).map(([code]) => code);
+          if (unsent.has(p.id) || (series === 2 && out.length) || (series && db.get('SELECT 1 FROM bundle_items WHERE product_id=?', p.id))) { r.left.push(p.name); continue; }
+          let changed = false;
+          if (p.series !== series) { db.run('DELETE FROM lots WHERE product_id=?', p.id); db.update('products', p.id, { series }); changed = true; }
+          if (series) for (const shop of shops) {
+            const lots = (there.get(`${p.sap_code}\n${shop.sap_code}`) ?? []).filter((l) => !out.includes(l.code));
+            r.numbers += lots.length;
+            if (takeLots(db, u, { ...p, series }, shop.id, lots)) changed = true;
+          }
+          r.products++; if (changed) r.changed++;
+        }
+        db.audit(u.id, 'sap.numbers', `${r.numbers}`);
+      });
+      return r;
     });
   }
   /** Stock in EMG pos against stock in SAP. Records still in the queue explain part of a difference. */

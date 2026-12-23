@@ -6,6 +6,7 @@ import { Badge, Empty, Field, Loading, Modal, Money, Page, Qty, SearchBox, ShopC
 import { newCart, type Cart } from './pos.tsx';
 import { SapBadge } from './sap.tsx';
 import { Dot, shopColor } from './charts.tsx';
+import { lotText, NumbersButton, type Lot } from './numbers.tsx';
 import { printReceipt, printReport, vatOf } from './print.tsx';
 
 export function DateRange({ from, to, set }: { from: string; to: string; set: (f: string, t: string) => void }) {
@@ -30,7 +31,7 @@ export function AllSales() {
     <div className="page">
       <header className="page-head"><h1>{t('All sales')} {data && <span className="count">{num(data.length)}</span>}</h1><button className="btn date-pick" aria-expanded={dates} onClick={() => setDates(!dates)}><CalendarDays size={18} aria-hidden /><span><small>{t(r[0] === today && r[1] === today ? 'Today' : 'Period')}</small>{period}</span></button></header>
       {dates && <DateRange from={r[0]} to={r[1]} set={(a, b) => setR([a, b])} />}
-      <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Receipt number, customer or phone')} />{boot.shops.length > 1 && <button className="btn" aria-expanded={filters} onClick={() => setFilters(!filters)}><ListFilter size={18} aria-hidden />{t('Filters')}</button>}</div>
+      <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Receipt or serial number, customer, phone')} />{boot.shops.length > 1 && <button className="btn" aria-expanded={filters} onClick={() => setFilters(!filters)}><ListFilter size={18} aria-hidden />{t('Filters')}</button>}</div>
       {filters && <ShopChips value={shop} onChange={setShop} />}
       {!data ? <Loading error={error} retry={reload} /> : !data.length ? <Empty>{t('No receipts for this period')}</Empty> : <>
         {[...days].map(([d, rows]) => <section key={d} className="day-group"><button className="day-line" aria-expanded={!shut.has(d)} onClick={() => flip(d)}><span>{d}</span>{shut.has(d) ? <ChevronDown size={16} aria-hidden /> : <ChevronUp size={16} aria-hidden />}</button>
@@ -51,14 +52,14 @@ export function AllSales() {
   </div>;
 }
 export function ReceiptView({ id, onClose, onChange }: { id: string; onClose: () => void; onChange?: () => void }) {
-  const { boot, can, go, setShop, toast, done } = useApp(), [off, setOff] = useState<string | null>(null), [why, setWhy] = useState(''), { data: o, error, reload } = useLoad(`/sales/${id}`), [ret, setRet] = useState<Record<string, number | ''> | null>(null), { act, busy } = useAct();
+  const { boot, can, go, setShop, toast, done } = useApp(), [off, setOff] = useState<string | null>(null), [why, setWhy] = useState(''), { data: o, error, reload } = useLoad(`/sales/${id}`), [ret, setRet] = useState<Record<string, number | ''> | null>(null), [retLots, setRetLots] = useState<Record<string, Lot[]>>({}), { act, busy } = useAct();
   if (!o) return <Modal title={t('Receipt')} onClose={onClose}><Loading error={error} /></Modal>;
   const sold = o.items.filter((i: Any) => i.kind === 'sale'), left = (i: Any) => Math.round((i.qty - i.returned_qty) * 1000) / 1000, picked = ret ? sold.filter((i: Any) => ret[i.id]) : [];
   const start = () => act(async () => {
     const key = `cart:${o.shop_id}`, cur = await load<Cart>(key);
     if (cur && (cur.lines.length || cur.returns)) { toast(t('Finish or clear the open receipt at the till first'), true); return; }
     const customer = o.customer_id && can('customers.view') ? await get(`/customers/${o.customer_id}`) : null;
-    await store(key, { ...newCart(), customer, comment: why.trim(), returns: { number: o.number, items: picked.map((i: Any) => ({ item_id: i.id, qty: ret![i.id], name: i.name })) } } satisfies Cart);
+    await store(key, { ...newCart(), customer, comment: why.trim(), returns: { number: o.number, items: picked.map((i: Any) => ({ item_id: i.id, qty: ret![i.id], name: i.name, lots: retLots[i.id] })) } } satisfies Cart);
     setShop(o.shop_id); go('sales/new');
   });
   const cancelSale = () => act(async () => {
@@ -67,7 +68,7 @@ export function ReceiptView({ id, onClose, onChange }: { id: string; onClose: ()
     await reload(); onChange?.();
   }, undefined, 'Cancelling the sale…');
   return <Modal wide title={`${t('Receipt')} #${o.number}`} onClose={onClose} footer={ret ? <><button className="btn" onClick={() => setRet(null)}>{t('Go back')}</button><button className="btn primary" disabled={!picked.length || !why.trim() || busy} onClick={start}>{t('Continue at the till')}</button></>
-    : <><button className="btn" onClick={() => printReceipt(o, boot)}><Printer size={16} aria-hidden />{t('Print')}</button>{can('sales.return') && o.type === 'SALE' && !o.void_at && !sold.some((i: Any) => i.returned_qty > 0) && <button className="btn danger" onClick={() => setOff('')}><Ban size={16} aria-hidden />{t('Cancel the sale')}</button>}{can('sales.return') && can('sales.sell') && sold.some((i: Any) => left(i) > 0) && <button className="btn" onClick={() => setRet({})}>{t('Return or exchange')}</button>}</>}>
+    : <><button className="btn" onClick={() => printReceipt(o, boot)}><Printer size={16} aria-hidden />{t('Print')}</button>{!!boot.user.is_owner && o.type === 'SALE' && !o.void_at && !sold.some((i: Any) => i.returned_qty > 0) && <button className="btn danger" onClick={() => setOff('')}><Ban size={16} aria-hidden />{t('Cancel the sale')}</button>}{can('sales.return') && can('sales.sell') && sold.some((i: Any) => left(i) > 0) && <button className="btn" onClick={() => setRet({})}>{t('Return or exchange')}</button>}</>}>
     <p><Badge s={o.type} /> {dateTime(o.at)} · {o.shop} · {o.cashier}{o.customer && <> · {o.customer}</>}{!!o.offline && <> · {t('made offline')}</>}{!!o.sap_by_hand && <> · <Badge s="BY_HAND" /></>}{o.sap && !o.sap_by_hand && <> · <SapBadge s={o.sap.status} n={o.sap.sap_num} /></>}</p>
     {o.void_at && <div className="void-note"><b>{t('This sale is cancelled')}</b><p>{t('Reason')}: {o.void_reason}</p><p>{t('Who')}: {o.void_name} · {dateTime(o.void_at)}</p></div>}
     {o.undoes && <p>{t('Cancels receipt')} #{o.undoes}</p>}
@@ -75,9 +76,9 @@ export function ReceiptView({ id, onClose, onChange }: { id: string; onClose: ()
       <p>{t('The sale stays in the history. Its goods go back to stock and its money goes back to the customer. This cannot be undone.')}</p>
       <Field label={`${t('Reason')} *`}><textarea autoFocus required rows={3} maxLength={500} value={off} placeholder={t('Why is this sale wrong?')} onChange={(e) => setOff(e.target.value)} /></Field></Modal>}
     {ret && <p>{t('Choose what is coming back. You can add new goods at the till to make it an exchange.')}</p>}
-    <div className="table-wrap"><table><thead><tr><th>{t('Product')}</th><th className="r">{t('Quantity')}</th><th className="r">{t('Price')}</th><th className="r">{t('Discount')}</th><th className="r">{t('Total')}</th>{ret && <th className="r">{t('Return')}</th>}</tr></thead>
-      <tbody>{(ret ? sold : o.items).map((i: Any) => <tr key={i.id}><td>{i.kind === 'return' && <Badge s="RETURN" />} {i.name}{i.returned_qty > 0 && <small> {t('returned')}: {num(i.returned_qty)}</small>}</td><td className="r">{num(i.qty)}</td><td className="r">{num(i.price)}</td><td className="r">{num(i.discount)}</td><td className="r">{i.kind === 'return' ? '−' : ''}{num(i.total)}</td>
-        {ret && <td className="r">{left(i) > 0 ? <div className="row end"><Qty aria-label={`${t('Return')}: ${i.name}`} value={ret[i.id] ?? ''} divisible={!!i.divisible} onChange={(v) => setRet({ ...ret, [i.id]: v === '' ? '' : Math.min(v, left(i)) })} /><button className="btn" onClick={() => setRet({ ...ret, [i.id]: left(i) })}>{t('All')}</button></div> : '—'}</td>}</tr>)}</tbody></table></div>
+    <div className="table-wrap"><table><thead><tr><th>{t('Product')}</th><th>{t('SKU')}</th><th className="r">{t('Quantity')}</th><th className="r">{t('Price')}</th><th className="r">{t('Discount')}</th><th className="r">{t('Total')}</th>{ret && <th className="r">{t('Return')}</th>}</tr></thead>
+      <tbody>{(ret ? sold : o.items).map((i: Any) => <tr key={i.id}><td>{i.kind === 'return' && <Badge s="RETURN" />} {i.name}{i.returned_qty > 0 && <small> {t('returned')}: {num(i.returned_qty)}</small>}{i.lots.length > 0 && <small>{t(i.series === 1 ? 'Serial number' : 'Batch number')}: {lotText(i.lots)}</small>}</td><td className="sku">{i.sku || '—'}</td><td className="r">{num(i.qty)}</td><td className="r">{num(i.price)}</td><td className="r">{num(i.discount)}</td><td className="r">{i.kind === 'return' ? '−' : ''}{num(i.total)}</td>
+        {ret && <td className="r">{left(i) > 0 ? <div className="row end"><Qty aria-label={`${t('Return')}: ${i.name}`} value={ret[i.id] ?? ''} divisible={!!i.divisible} onChange={(v) => setRet({ ...ret, [i.id]: v === '' ? '' : Math.min(v, left(i)) })} /><button className="btn" onClick={() => setRet({ ...ret, [i.id]: left(i) })}>{t('All')}</button>{i.series > 0 && i.lots_left.length > 0 && Number(ret[i.id]) > 0 && Number(ret[i.id]) < left(i) && <NumbersButton name={i.name} series={i.series} divisible={!!i.divisible} qty={Number(ret[i.id])} from={i.lots_left} value={retLots[i.id] ?? []} onChange={(l) => setRetLots({ ...retLots, [i.id]: l })} />}</div> : '—'}</td>}</tr>)}</tbody></table></div>
     {ret && <Field label={`${t('Why are the goods coming back?')} *`}><textarea required rows={2} maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} /></Field>}
     {!ret && <dl className="totals">{o.discount > 0 && <div><dt>{t('Discount')}</dt><dd>{num(o.discount)}</dd></div>}<div className="strong"><dt>{t('Total')}</dt><dd>{num(o.total)}</dd></div>{vatOf(o) !== 0 && <div><dt>{t('Including VAT')}</dt><dd>{num(vatOf(o))}</dd></div>}{o.payments.map((p: Any, i: number) => <div key={i}><dt>{t(p.name)}</dt><dd>{num(p.amount)}</dd></div>)}{o.cashback_used > 0 && <div><dt>{t('Cashback')}</dt><dd>{num(o.cashback_used)}</dd></div>}{o.gift > 0 && <div><dt>{t('Gift card')}</dt><dd>{num(o.gift)}</dd></div>}{o.debt && <div><dt>{t('On credit')}</dt><dd>{num(o.debt.amount)}</dd></div>}</dl>}
     {o.comment && <p>{o.type !== 'SALE' && `${t('Reason')}: `}{o.comment}</p>}

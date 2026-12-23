@@ -8,7 +8,7 @@ import { Db } from './db.ts';
 import { createApp } from './app.ts';
 import { companyPayments } from './core.ts';
 import { loginFromEnv, Sap, SapClient } from './sap.ts';
-import { practiceItems, practiceSap } from './sap-practice.ts';
+import { practiceItems, practiceNumbers, practiceSap } from './sap-practice.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dev = process.argv.includes('--dev'), demo = process.argv.includes('--demo');
@@ -25,7 +25,7 @@ const db = new Db(file), login = loginFromEnv();
 // Data made before the company's payment types were built in. A new shop gets them when it is set up.
 if (db.get('SELECT 1 FROM payment_types')) companyPayments(db);
 // The demo talks to a pretend SAP, so nothing from it can reach a real one.
-const sap = demo ? new Sap(db, new SapClient({ url: 'http://practice.invalid', company: 'DEMO', user: 'demo', password: 'demo' }, practiceSap(practiceItems(db)).http), true) : new Sap(db, login && new SapClient(login));
+const sap = demo ? new Sap(db, new SapClient({ url: 'http://practice.invalid', company: 'DEMO', user: 'demo', password: 'demo' }, practiceSap(practiceItems(db), null, practiceNumbers(practiceItems(db))).http), true) : new Sap(db, login && new SapClient(login));
 // Reports from the "Report to developer" button go to a Telegram chat, when one is set up.
 const { REPORT_BOT_TOKEN: bot, REPORT_CHAT_ID: chat } = process.env;
 const report = bot && chat ? async (text: string) => {

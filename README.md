@@ -100,7 +100,6 @@ The code and the server side exist, but no menu item opens them:
 | Reports | `Reports` in `src/reports.tsx` | Open the report list |
 | Suppliers | `SuppliersPage` in `src/warehouse.tsx` | See supplier balances and pay a supplier. New suppliers can still be added from an import or order |
 | Write-offs, repricing | `DocsPage` in `src/warehouse.tsx` | Make these documents |
-| SAP | `src/sap.tsx` | Switch SAP on, fill in codes, see the queue |
 
 To bring one back, add it to `NAV` in `src/main.tsx`.
 
@@ -120,7 +119,7 @@ To bring one back, add it to `NAV` in `src/main.tsx`.
 |---|---|
 | Till | Search, barcode scanner, camera scan where the browser supports it, manual discounts per line and per receipt, promo codes, held receipts, split payment, change, sale on credit, cashback, gift cards, receipt printing, selling offline |
 | Returns | Full, partial and exchange, from the original receipt. The seller has to write why |
-| Wrong sales | Never deleted. Cancelled with a required reason; the receipt keeps the reason, who did it and when. Goods and money go back through a full return dated today. Needs `sales.return` |
+| Wrong sales | Never deleted. Cancelled with a required reason; the receipt keeps the reason, who did it and when. Goods and money go back through a full return dated today. Only the owner can do it |
 | All sales | Grouped by day, search by number, customer or phone, totals by payment type, printable report |
 | Products | Products, services, bundles, variations, up to 10 photos, price per shop, low-stock warning, filters, Excel export, price tags (58 × 40 mm) with EAN-13 barcodes |
 | File import | XLSX, CSV, TSV or TXT, into stock at once or into a draft order. Missing barcodes and SKUs can be generated. If one row is wrong, nothing is loaded |
@@ -135,6 +134,8 @@ To bring one back, add it to `NAV` in `src/main.tsx`.
 The file import template is [public/template.xlsx](public/template.xlsx). `НАИМЕНОВАНИЕ` and `РОЗНИЧНАЯ ЦЕНА (UZS)` are required:
 
 `НАИМЕНОВАНИЕ`, `АРТИКУЛ`, `БАРКОД`, `КОЛ-ВО`, `ЦЕНА ПОСТАВКИ (USD)`, `РОЗНИЧНАЯ ЦЕНА (UZS)`, `Код упаковки`, `ИКПУ`, `КАТЕГОРИЯ`, `БРЕНД`, `ЕДИНИЦА ИЗМЕРЕНИЯ`, `ПОСТАВЩИК`, `ОПИСАНИЕ`, `V_Бокс`, `Местоположение / Номер коробки`
+
+Two optional columns: `СЕРИЙНЫЙ НОМЕР` (one for each unit, separated by commas) and `ПАРТИЙНЫЙ НОМЕР` (one batch, or several with quantities: `A12:5, B7:3`).
 
 Supply prices in dollars are converted to so‘m with the rate entered when loading. `Код упаковки`, `ИКПУ`, `V_Бокс` and the box number become extra fields of the product. Description and extra fields are saved for new products only. The English names of the catalog export (`name`, `barcode`, …, `supply` in so‘m, `retail`, `qty`) work too.
 
@@ -274,7 +275,7 @@ Every later push to the main branch updates the site. A failing test or build st
 
 EMG pos can send every sale, return, repayment, stock document and money operation to SAP, and load products and prices from it. How each record is booked, and the checklist for a test company: [docs/sap.md](docs/sap.md).
 
-It is off until the server has the `SAP_*` settings and an owner switches it on. **Use a test company first**, and a separate SAP user for EMG pos, not a person's. The SAP page is [not in the menu yet](#screens).
+It is off until the server has the `SAP_*` settings and an owner switches it on. **Use a test company first**, and a separate SAP user for EMG pos, not a person's. Owners find the SAP page under Settings, SAP.
 
 - A record and its place in the queue are saved together, so nothing is lost while SAP is away.
 - The queue is sent every 5 seconds. Without an answer it retries after 15 seconds, then 1, 5, 15 and 60 minutes.
@@ -438,7 +439,7 @@ Used by the interface. It is not a public API and may change. Bodies and answers
 | Marketing | `GET`, `POST /api/promos` · `POST /api/loyalty` · `GET`, `POST /api/gift-cards` · `GET /api/gift-cards/:code` · `POST /api/gift-cards/sell` |
 | Reports | `GET /api/dashboard`, `/api/reports/:name` |
 | Settings | `GET`, `POST /api/settings` · `POST /api/shops`, `/api/roles`, `/api/users` |
-| SAP | `GET /api/sap`, `/api/sap/codes` · `POST /api/sap/codes`, `/config`, `/send`, `/skip`, `/check`, `/pull`, `/compare` |
+| SAP | `GET /api/sap`, `/api/sap/codes` · `POST /api/sap/codes`, `/config`, `/send`, `/skip`, `/check`, `/pull`, `/numbers`, `/compare` |
 
 ## Development
 
@@ -467,6 +468,8 @@ Not built, because they need an outside account, contract or device:
 
 Also not there: editing a finished sale, limiting which devices may sign in, birthday greetings, partner vouchers, selling by amount without a catalogue, prices in other currencies, wholesale prices, native mobile or desktop apps.
 
-SAP limits: serial and batch numbers are not supported, repricing in EMG pos is not sent to SAP, and records made while SAP was off are never sent.
+A product inside a bundle cannot have serial or batch numbers.
+
+SAP limits: serial and batch numbers are sent but not yet tested against a real SAP, repricing in EMG pos is not sent to SAP, and records made while SAP was off are never sent.
 
 Lists on screen are capped: 1000 receipts in All sales, 500 warehouse documents of each kind.

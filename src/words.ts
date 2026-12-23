@@ -985,6 +985,8 @@ Report format|Формат отчёта|Hisobot formati
 Cart|Корзина|Savat
 The cart is empty|Корзина пока пуста|Savat hozircha bo‘sh
 Press “/” to search for products, or scan them|Нажмите «/» для поиска товаров или отсканируйте их|Tovar qidirish uchun «/» bosing yoki skanerlang
+Sum to pay|Сумма к оплате|To‘lanadigan summa
+Only the owner can cancel a sale|Отменить продажу может только владелец|Sotuvni faqat egasi bekor qila oladi
 Enter a discount|Введите скидку|Chegirma kiriting
 Add a note|Добавить заметку|Izoh qo‘shish
 Subtotal|Подытог|Oraliq jami
@@ -1035,11 +1037,46 @@ Shortage at supply price|Недостача по цене поставки|Kamom
 Shortage at retail price|Недостача по цене продажи|Kamomad (sotuv narxida)
 Surplus at supply price|Излишки по цене поставки|Ortiqcha (kirim narxida)
 Surplus at retail price|Излишки по цене продажи|Ortiqcha (sotuv narxida)
+Numbers|Номера|Raqamlar
+Loaded from SAP|Загружено из SAP|SAPdan yuklandi
+Serial and batch numbers loaded from SAP|Серийные и партийные номера загружены из SAP|Seriya va partiya raqamlari SAPdan yuklandi
+Serial and batch numbers from SAP|Серийные и партийные номера из SAP|SAPdan seriya va partiya raqamlari
+Loads which products have serial or batch numbers and which numbers lie in each warehouse. The stock of these products becomes the same as in SAP.|Загружает, у каких товаров есть серийные или партийные номера и какие номера лежат на каждом складе. Остаток этих товаров станет таким же, как в SAP.|Qaysi tovarlarda seriya yoki partiya raqami borligini va har bir omborda qaysi raqamlar turganini yuklaydi. Bu tovarlar qoldig‘i SAPdagidek bo‘ladi.
+Load numbers|Загрузить номера|Raqamlarni yuklash
+Products with numbers|Товаров с номерами|Raqamli tovarlar
+Numbers in stock|Номеров на складах|Ombordagi raqamlar
+Products changed|Изменено товаров|O‘zgargan tovarlar
+Not touched, because SAP does not have all their records yet or they are part of a bundle|Не изменены: в SAP ещё не все их записи, или они входят в комплект|O‘zgartirilmadi: SAPda ularning barcha yozuvlari hali yo‘q yoki ular to‘plam ichida
+Replace the numbers and the stock of products with serial or batch numbers with those from SAP?|Заменить номера и остатки товаров с серийными и партийными номерами данными из SAP?|Seriya va partiya raqamli tovarlarning raqamlari va qoldig‘i SAPdagilar bilan almashtirilsinmi?
+SAP sent a number without its code or quantity|SAP прислал номер без кода или количества|SAP raqamni kodsiz yoki miqdorsiz yubordi
+Serial number|Серийный номер|Seriya raqami
+Serial numbers|Серийные номера|Seriya raqamlari
+Batch number|Партийный номер|Partiya raqami
+Batch numbers|Партийные номера|Partiya raqamlari
+Without numbers|Без номеров|Raqamsiz
+Every unit has its own number, entered when goods arrive and when they are sold.|У каждой единицы свой номер. Его вводят при приёмке и при продаже.|Har bir donaning o‘z raqami bor. U qabul qilishda va sotishda kiritiladi.
+Many units share one number, entered when goods arrive and when they are sold.|У многих единиц один номер. Его вводят при приёмке и при продаже.|Ko‘p donaning raqami bitta. U qabul qilishda va sotishda kiritiladi.
+Scan or type a number|Отсканируйте или введите номер|Raqamni skanerlang yoki yozing
+This number is already in the list|Этот номер уже в списке|Bu raqam ro‘yxatda bor
+There is no such number here|Такого номера здесь нет|Bunday raqam bu yerda yo‘q
+All the numbers are entered already|Все номера уже введены|Barcha raqamlar kiritilgan
+Choose the numbers|Выберите номера|Raqamlarni tanlang
+Name, SKU, barcode or number|Название, артикул, штрихкод или номер|Nomi, artikul, shtrix-kod yoki raqam
+Receipt or serial number, customer, phone|Номер чека или серийный, покупатель, телефон|Chek yoki seriya raqami, mijoz, telefon
+A number can have up to 36 characters|Номер может быть не длиннее 36 символов|Raqam 36 belgidan oshmasligi kerak
+Unknown kind of numbers|Неизвестный вид номеров|Raqam turi noma’lum
+Goods with numbers are still in stock, so the kind of numbers cannot be changed|На складе ещё есть товар с номерами, поэтому вид номеров менять нельзя|Omborda raqamli tovar bor, shuning uchun raqam turini o‘zgartirib bo‘lmaydi
+A product with serial or batch numbers cannot be part of a bundle|Товар с серийными или партийными номерами нельзя включить в комплект|Seriya yoki partiya raqamli tovarni to‘plamga qo‘shib bo‘lmaydi
+a product has either serial or batch numbers, not both|у товара либо серийные, либо партийные номера, не оба вида|tovarda yo seriya, yo partiya raqami bo‘ladi, ikkalasi emas
+write the quantity of each batch, for example A12:5, B7:3|укажите количество каждой партии, например A12:5, B7:3|har bir partiya miqdorini yozing, masalan A12:5, B7:3
+this product has serial numbers|у этого товара серийные номера|bu tovarda seriya raqamlari bor
+this product has batch numbers|у этого товара партийные номера|bu tovarda partiya raqamlari bor
 `;
 /** Server messages that contain a name or number. {1} and {2} are filled in from the English text; {1t} is translated too. */
 const PATTERNS: [RegExp, string, string][] = [
   [/^No SAP code for (.+?): (.+)$/, 'Нет кода SAP: {1t} «{2t}»', 'SAP kodi yo‘q: {1t} “{2t}”'],
   [/^SAP counted (.+) instead of (.+)$/, 'SAP насчитал {1} вместо {2}. Проверьте НДС и цены.', 'SAP {2} o‘rniga {1} hisobladi. QQS va narxlarni tekshiring.'],
+  [/^SAP has no serial number (.+): (.+)$/, 'В SAP нет серийного номера {1}: {2}', 'SAPda {1} seriya raqami yo‘q: {2}'],
   [/^SAP: (.+)$/, 'Ответ SAP: {1t}', 'SAP javobi: {1t}'],
   [/^SAP sign-in failed: (.+)$/, 'Не удалось войти в SAP: {1}', 'SAPga kirib bo‘lmadi: {1}'],
   [/^Row (\d+): (.+)$/, 'Строка {1}: {2t}', '{1}-qator: {2t}'],
@@ -1048,6 +1085,11 @@ const PATTERNS: [RegExp, string, string][] = [
   [/^barcode (.+) appears twice$/, 'штрихкод {1} встречается дважды', '{1} shtrix-kodi ikki marta uchraydi'],
   [/^(.+) appears twice$/, '{1} встречается дважды', '{1} ikki marta uchraydi'],
   [/^Not enough stock: (.+) \(available (.+)\)$/, 'Не хватает на складе: {1} (доступно {2})', 'Omborda yetarli emas: {1} (mavjud {2})'],
+  [/^Enter the numbers: (.+)$/, 'Укажите серийные или партийные номера: {1}', 'Seriya yoki partiya raqamlarini kiriting: {1}'],
+  [/^Too many numbers: (.+)$/, 'Номеров больше, чем товара: {1}', 'Raqamlar tovardan ko‘p: {1}'],
+  [/^Number (.+) is not in stock: (.+)$/, 'Номера {1} нет на складе: {2}', '{1} raqami omborda yo‘q: {2}'],
+  [/^Number (.+) was not among these goods: (.+)$/, 'Номера {1} не было среди этих товаров: {2}', '{1} raqami bu tovarlar orasida yo‘q: {2}'],
+  [/^Serial number (.+) is already in stock: (.+)$/, 'Серийный номер {1} уже есть на складе: {2}', '{1} seriya raqami omborda bor: {2}'],
   [/^Not enough stock: (.+)$/, 'Не хватает на складе: {1}', 'Omborda yetarli emas: {1}'],
   [/^Payment does not match: (.+) to pay, (.+) entered$/, 'Оплата не сходится: к оплате {1}, введено {2}', 'To‘lov mos emas: {1} to‘lash kerak, {2} kiritildi'],
   [/^This phone already belongs to (.+)$/, 'Этот телефон уже записан на покупателя {1}', 'Bu telefon {1} nomiga yozilgan'],

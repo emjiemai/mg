@@ -78,7 +78,74 @@ export const heldQty = (db: Db, p: string, s: string): number =>
 const priceRow = (db: Db, p: string, s: string) => db.get('SELECT supply,retail FROM prices WHERE product_id=? AND shop_id=?', p, s) ?? { supply: 0, retail: 0 };
 const product = (db: Db, p: string) => { const r = db.get('SELECT * FROM products WHERE id=?', p); if (!r) throw new AppError('Product not found', 404); return r; };
 
-function move(db: Db, m: { product: string; shop: string; qty: number; kind: string; ref: string; user: string; supply?: number; allowNegative?: boolean; at?: string }) {
+/* Serial numbers (series 1, one for each unit) and batch numbers (series 2, one for many units). */
+export type Lot = { code: string; qty: number };
+export const readLots = (v: unknown): Lot[] => (typeof v === 'string' ? JSON.parse(v) : (v as Lot[] | null) ?? []);
+const sumLots = (l: Lot[]) => q3(l.reduce((s, x) => s + x.qty, 0));
+export const stockLots = (db: Db, p: string, s: string): Lot[] => db.all('SELECT code, qty FROM lots WHERE product_id=? AND shop_id=? ORDER BY rowid', p, s).map((x) => ({ code: x.code, qty: x.qty }));
+/** Numbers as a person sent them, checked and without empty ones. */
+function cleanLots(p: Row, v: unknown): Lot[] {
+  const m = new Map<string, number>();
+  if (p.series && Array.isArray(v)) for (const x of v) {
+    const code = String(x?.code ?? '').trim();
+    if (!code) continue;
+    need(code.length <= 36, 'A number can have up to 36 characters');
+    if (p.series === 1 && m.has(code)) throw new AppError(`${code} is listed twice`);
+    m.set(code, p.series === 1 ? 1 : q3((m.get(code) ?? 0) + qtyOf(x.qty)));
+  }
+  return [...m].map(([code, qty]) => ({ code, qty }));
+}
+/** The numbers of a part of what was sent or sold. They are asked for only when it is not clear which ones they are. */
+function partLots(p: Row, have: Lot[], total: number, qty: number, given: unknown): Lot[] {
+  if (!p.series) return [];
+  let got = cleanLots(p, given);
+  if (!got.length) {
+    if (qty === total) return have;
+    if (have.length === 1 && have[0]!.qty === total && qty > 0) got = [{ code: have[0]!.code, qty }];
+  }
+  for (const g of got) if (g.qty > (have.find((h) => h.code === g.code)?.qty ?? 0)) throw new AppError(`Number ${g.code} was not among these goods: ${p.name}`);
+  const rest = q3(qty - sumLots(got));
+  if (rest < 0) throw new AppError(`Too many numbers: ${p.name}`);
+  if (rest > q3(total - sumLots(have))) throw new AppError(`Enter the numbers: ${p.name}`);
+  return got;
+}
+export const minusLots = (a: Lot[], b: Lot[]): Lot[] => a.map((x) => ({ code: x.code, qty: q3(x.qty - (b.find((y) => y.code === x.code)?.qty ?? 0)) })).filter((x) => x.qty > 0);
+function setLot(db: Db, p: string, shop: string, code: string, change: number) {
+  const qty = q3((db.get('SELECT qty FROM lots WHERE product_id=? AND shop_id=? AND code=?', p, shop, code)?.qty ?? 0) + change);
+  if (qty <= 0) db.run('DELETE FROM lots WHERE product_id=? AND shop_id=? AND code=?', p, shop, code);
+  else db.run('INSERT INTO lots(product_id,shop_id,code,qty) VALUES(?,?,?,?) ON CONFLICT(product_id,shop_id,code) DO UPDATE SET qty=excluded.qty', p, shop, code, qty);
+}
+function addLot(db: Db, p: Row, shop: string, l: Lot) {
+  if (p.series === 1 && db.get('SELECT 1 FROM lots WHERE product_id=? AND code=?', p.id, l.code)) throw new AppError(`Serial number ${l.code} is already in stock: ${p.name}`, 409);
+  setLot(db, p.id, shop, l.code, l.qty);
+}
+/** Moves the numbers along with the goods. cur is the stock before the move. An offline sale has already happened, so it is never refused. */
+function moveLots(db: Db, p: Row, m: { shop: string; qty: number; lots?: Lot[]; must?: boolean; allowNegative?: boolean }, cur: number) {
+  const lots = m.lots ?? [], sum = sumLots(lots), rest = q3(Math.abs(m.qty) - sum);
+  if (rest < 0) throw new AppError(`Too many numbers: ${p.name}`);
+  if (m.qty > 0) {
+    if (m.must && rest) throw new AppError(`Enter the numbers: ${p.name}`);
+    for (const l of lots) addLot(db, p, m.shop, l);
+    return;
+  }
+  const have = stockLots(db, p.id, m.shop);
+  if (!m.allowNegative) {
+    for (const l of lots) if (l.qty > (have.find((h) => h.code === l.code)?.qty ?? 0)) throw new AppError(`Number ${l.code} is not in stock: ${p.name}`, 409);
+    if (rest > Math.max(0, q3(cur - sumLots(have)))) throw new AppError(`Enter the numbers: ${p.name}`);
+  }
+  for (const l of lots) setLot(db, p.id, m.shop, l.code, -l.qty);
+}
+/** A count changes the numbers by the difference between what was expected and what was found, so goods sold meanwhile stay sold. */
+function countLots(db: Db, p: Row, shop: string, was: Lot[], found: Lot[] | null) {
+  if (!p.series) return;
+  if (found) {
+    for (const l of minusLots(was, found)) setLot(db, p.id, shop, l.code, -l.qty);
+    for (const l of minusLots(found, was)) addLot(db, p, shop, l);
+  }
+  if (sumLots(stockLots(db, p.id, shop)) > Math.max(0, stockQty(db, p.id, shop))) throw new AppError(`Enter the numbers: ${p.name}`);
+}
+
+function move(db: Db, m: { product: string; shop: string; qty: number; kind: string; ref: string; user: string; supply?: number; allowNegative?: boolean; at?: string; lots?: Lot[]; must?: boolean }) {
   const p = product(db, m.product);
   if (p.type !== 'product') return;
   const cur = stockQty(db, m.product, m.shop);
@@ -86,11 +153,22 @@ function move(db: Db, m: { product: string; shop: string; qty: number; kind: str
     const free = q3(cur - heldQty(db, m.product, m.shop));
     if (free + m.qty < -1e-9) throw new AppError(`Not enough stock: ${p.name} (available ${free})`, 409);
   }
+  // A count and a load from SAP set the numbers themselves.
+  if (p.series && m.kind !== 'stocktaking' && m.kind !== 'sap') moveLots(db, p, m, cur);
   const pr = priceRow(db, m.product, m.shop);
   db.run('INSERT INTO stock(product_id,shop_id,qty) VALUES(?,?,?) ON CONFLICT(product_id,shop_id) DO UPDATE SET qty=excluded.qty', m.product, m.shop, q3(cur + m.qty));
   db.insert('movements', { product_id: m.product, shop_id: m.shop, qty: q3(m.qty), kind: m.kind, ref_id: m.ref, supply: m.supply ?? pr.supply, retail: pr.retail, user_id: m.user, at: m.at ?? now() });
 }
 
+/** Makes the numbers of a product in one shop, and with them its stock, the same as in SAP. */
+export function takeLots(db: Db, u: User, p: Row, shop: string, lots: Lot[]): boolean {
+  const was = stockLots(db, p.id, shop), change = q3(sumLots(lots) - stockQty(db, p.id, shop));
+  if (!change && !minusLots(was, lots).length && !minusLots(lots, was).length) return false;
+  db.run('DELETE FROM lots WHERE product_id=? AND shop_id=?', p.id, shop);
+  for (const l of lots) setLot(db, p.id, shop, l.code, l.qty);
+  if (change) move(db, { product: p.id, shop, qty: change, kind: 'sap', ref: '', user: u.id, allowNegative: true });
+  return true;
+}
 /** The stocked products behind one catalog item: itself, or the parts of a bundle. */
 function parts(db: Db, p: Row): { id: string; qty: number }[] {
   if (p.type === 'service') return [];
@@ -98,13 +176,13 @@ function parts(db: Db, p: Row): { id: string; qty: number }[] {
   return [{ id: p.id, qty: 1 }];
 }
 /** Incoming goods: average the supply price over the old and new units. */
-function receive(db: Db, shop: string, ref: string, it: Row, qty: number, user: string, kind: string) {
+function receive(db: Db, shop: string, ref: string, it: Row, qty: number, user: string, kind: string, lots: Lot[], must = true) {
   if (qty <= 0) return;
   const cur = Math.max(0, stockQty(db, it.product_id, shop)), old = priceRow(db, it.product_id, shop);
   const supply = Math.round(((cur * old.supply + qty * it.supply) / (cur + qty)) * 100) / 100;
   db.run('INSERT INTO prices(product_id,shop_id,supply,retail) VALUES(?,?,?,?) ON CONFLICT(product_id,shop_id) DO UPDATE SET supply=excluded.supply, retail=excluded.retail',
     it.product_id, shop, supply, it.retail || old.retail);
-  move(db, { product: it.product_id, shop, qty, kind, ref, user, supply: it.supply });
+  move(db, { product: it.product_id, shop, qty, kind, ref, user, supply: it.supply, lots, must });
 }
 
 /* ───────── Products ───────── */
@@ -134,9 +212,14 @@ export function saveProduct(db: Db, u: User, d: Row): string {
       unit: d.unit || 'pcs', divisible: d.divisible ? 1 : 0, description: d.description ?? '', attributes: JSON.stringify(d.attributes ?? {}),
       traits: d.traits === undefined ? old?.traits ?? '{}' : JSON.stringify(d.traits),
       vat: d.vat === undefined ? old?.vat ?? null : vatRate(d.vat), min_stock: Number(d.min_stock) || 0, archived: d.archived ? 1 : 0,
-      // Goods received in series. So far only a mark on the product.
-      series: d.series === undefined ? old?.series ?? 0 : d.series ? 1 : 0,
+      // 0 without numbers, 1 a serial number for each unit, 2 batch numbers.
+      series: type !== 'product' ? 0 : d.series === undefined ? old?.series ?? 0 : Number(d.series),
     };
+    need([0, 1, 2].includes(row.series), 'Unknown kind of numbers');
+    if (old && old.series !== row.series) {
+      need(!db.get('SELECT 1 FROM lots WHERE product_id=?', pid), 'Goods with numbers are still in stock, so the kind of numbers cannot be changed');
+      need(!row.series || !db.get('SELECT 1 FROM bundle_items WHERE product_id=?', pid), 'A product with serial or batch numbers cannot be part of a bundle');
+    }
     if (old) db.update('products', pid, row);
     else db.insert('products', { ...row, id: pid, type, parent_id: d.parent_id || null, is_variative: variative, created_at: now() });
     if (d.retail !== undefined && !variative) {
@@ -154,6 +237,7 @@ export function saveProduct(db: Db, u: User, d: Row): string {
       for (const x of d.parts) {
         const part = product(db, x.product_id);
         need(part.type === 'product' && !part.is_variative, 'A bundle can only contain ordinary products');
+        need(!part.series, 'A product with serial or batch numbers cannot be part of a bundle');
         db.insert('bundle_items', { bundle_id: pid, product_id: x.product_id, qty: qtyOf(x.qty) });
       }
     }
@@ -224,13 +308,22 @@ export function importProducts(db: Db, u: User, rows: Row[], shop_id: string, op
       const code = String(r.barcode ?? '').trim();
       if (code && seen.has(code)) fail(`barcode ${code} appears twice`);
       seen.add(code);
+      // Several numbers are separated by commas. A batch can carry its quantity: A12:5, B7:3.
+      const split = (v: unknown) => String(v ?? '').split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean), serials = split(r.serial), batches = split(r.batch);
+      if (serials.length && batches.length) fail('a product has either serial or batch numbers, not both');
+      const series = serials.length ? 1 : batches.length ? 2 : 0;
+      const lots: Lot[] = serials.length ? serials.map((x) => ({ code: x, qty: 1 })) : batches.length === 1 ? [{ code: batches[0]!, qty }] : batches.map((x) => {
+        const m = /^(.+):\s*(\d+(?:\.\d+)?)$/.exec(x);
+        if (!m) fail('write the quantity of each batch, for example A12:5, B7:3');
+        return { code: m![1]!.trim(), qty: Number(m![2]) };
+      });
       let pid = code ? db.get('SELECT id FROM products WHERE barcode=?', code)?.id : match(r, fail);
       if (pid && used.has(pid)) fail(`${String(r.name).trim()} appears twice`);
       if (!pid) {
         const unit = r.unit || 'pcs';
         // Extra columns of the file become extra fields, added on first use.
         const traits = Object.fromEntries(Object.entries(r.traits ?? {}).map(([name, value]) => [byName(db, 'characteristics', name), String(value)]));
-        pid = saveProduct(db, u, { description: String(r.description ?? ''), traits, divisible: ['kg', 'g', 'm', 'l'].includes(unit), name: String(r.name), sku: String(r.sku ?? '').trim() || (opt.skus ? `A-${String(db.next('sku')).padStart(6, '0')}` : ''), barcode: code, no_barcode: opt.barcodes === false, category_id: byName(db, 'categories', r.category), brand_id: byName(db, 'brands', r.brand), supplier_id: byName(db, 'suppliers', r.supplier), unit, retail, supply });
+        pid = saveProduct(db, u, { description: String(r.description ?? ''), traits, divisible: ['kg', 'g', 'm', 'l'].includes(unit), name: String(r.name), sku: String(r.sku ?? '').trim() || (opt.skus ? `A-${String(db.next('sku')).padStart(6, '0')}` : ''), barcode: code, no_barcode: opt.barcodes === false, category_id: byName(db, 'categories', r.category), brand_id: byName(db, 'brands', r.brand), supplier_id: byName(db, 'suppliers', r.supplier), unit, retail, supply, series });
         created++;
       } else if (!qty && !opt.order && retail && priceRow(db, pid, shop_id).retail !== retail) {
         // With a quantity the import document sets the price; without one it is set here.
@@ -238,7 +331,12 @@ export function importProducts(db: Db, u: User, rows: Row[], shop_id: string, op
         repriced++;
       }
       used.add(pid!);
-      if (qty > 0) items.push({ product_id: pid, qty, supply: r.supply ? supply : undefined, retail }); // no price given: the current one stays
+      if (series) {
+        const p = product(db, pid!);
+        if (!p.series) saveProduct(db, u, { ...p, attributes: JSON.parse(p.attributes), traits: JSON.parse(p.traits), no_barcode: true, series });
+        else if (p.series !== series) fail(p.series === 1 ? 'this product has serial numbers' : 'this product has batch numbers');
+      }
+      if (qty > 0) items.push({ product_id: pid, qty, lots, supply: r.supply ? supply : undefined, retail }); // no price given: the current one stays
     });
     if (opt.order) {
       need(items.length, 'The file has no quantities to order');
@@ -281,14 +379,18 @@ export function saveDocument(db: Db, u: User, d: Row): string {
       seen.add(p.id);
       const pr = priceRow(db, p.id, shop), prev = before.get(p.id);
       const item: Row = {
-        id: prev?.id ?? id(), doc_id: doc, product_id: p.id, qty: 0, fact_qty: null,
+        id: prev?.id ?? id(), doc_id: doc, product_id: p.id, qty: 0, fact_qty: null, lots: JSON.stringify(cleanLots(p, it.lots)), fact_lots: null,
         supply: it.supply == null || it.supply === '' ? pr.supply : Math.max(0, Number(it.supply) || 0),
         retail: it.retail == null || it.retail === '' ? pr.retail : int(it.retail, 'Price'),
       };
       if (type === 'stocktaking') {
         item.fact_qty = qtyOf(it.fact_qty ?? 0, 'Counted quantity', true);
         // Freeze the expected quantity when the count is entered, so the till can keep selling meanwhile.
-        item.qty = prev && prev.fact_qty === item.fact_qty ? prev.qty : stockQty(db, p.id, shop);
+        const found = cleanLots(p, it.fact_lots);
+        item.fact_lots = found.length || !item.fact_qty ? JSON.stringify(found) : null;
+        const same = prev && prev.fact_qty === item.fact_qty && prev.fact_lots === item.fact_lots;
+        item.qty = same ? prev.qty : stockQty(db, p.id, shop);
+        item.lots = same ? prev.lots : JSON.stringify(stockLots(db, p.id, shop));
       } else if (type !== 'repricing') item.qty = qtyOf(it.qty);
       // Goods in another unsent transfer are spoken for, so two drafts cannot promise the same stock.
       if (type === 'transfer') {
@@ -302,14 +404,14 @@ export function saveDocument(db: Db, u: User, d: Row): string {
   });
 }
 
-export function advanceDocument(db: Db, u: User, docId: string, action: 'send' | 'finish' | 'cancel', facts: Record<string, number> = {}) {
+export function advanceDocument(db: Db, u: User, docId: string, action: 'send' | 'finish' | 'cancel', facts: Record<string, number> = {}, factLots: Record<string, Lot[]> = {}) {
   need(['send', 'finish', 'cancel'].includes(action), 'Unknown action');
   return db.tx(() => {
     const doc = db.get('SELECT * FROM documents WHERE id=?', docId);
     if (!doc) throw new AppError('Document not found', 404);
     must(u, DOC_PERM[doc.type]);
     const items = db.all('SELECT * FROM document_items WHERE doc_id=?', docId);
-    const mv = (it: Row, shop: string, qty: number, kind: string) => { if (qty) move(db, { product: it.product_id, shop, qty, kind, ref: docId, user: u.id }); };
+    const mv = (it: Row, shop: string, qty: number, kind: string, lots = readLots(it.lots)) => { if (qty) move(db, { product: it.product_id, shop, qty, kind, ref: docId, user: u.id, lots }); };
     const set = (status: string) => db.update('documents', docId, { status, ...(status === 'sent' ? { sent_at: now() } : { finished_at: now() }) });
     const twoStep = doc.type === 'transfer' || doc.type === 'order';
 
@@ -329,25 +431,30 @@ export function advanceDocument(db: Db, u: User, docId: string, action: 'send' |
         if (doc.status !== (twoStep ? 'sent' : 'draft')) throw new AppError(twoStep ? 'Send the document first' : 'This document is already closed', 409);
         mustShop(u, doc.type === 'transfer' ? doc.to_shop_id : doc.shop_id);
         for (const it of items) {
+          const p = product(db, it.product_id), sent = readLots(it.lots);
+          let got = sent;
           if (twoStep) {
             it.fact = facts[it.product_id] === undefined ? it.qty : qtyOf(facts[it.product_id], 'Received quantity', true);
-            db.run('UPDATE document_items SET fact_qty=? WHERE id=?', it.fact, it.id);
+            if (doc.type === 'transfer') { need(it.fact <= it.qty, 'You cannot receive more than was sent'); got = partLots(p, sent, it.qty, it.fact, factLots[it.product_id]); }
+            else if (factLots[it.product_id]) got = cleanLots(p, factLots[it.product_id]);
+            else if (!it.fact) got = [];
+            db.run('UPDATE document_items SET fact_qty=?, fact_lots=? WHERE id=?', it.fact, JSON.stringify(got), it.id);
           }
           switch (doc.type) {
-            case 'import': receive(db, doc.shop_id, docId, it, it.qty, u.id, 'import'); break;
-            case 'order': receive(db, doc.shop_id, docId, it, it.fact, u.id, 'order'); break;
+            case 'import': receive(db, doc.shop_id, docId, it, it.qty, u.id, 'import', sent); break;
+            case 'order': receive(db, doc.shop_id, docId, it, it.fact, u.id, 'order', got); break;
             case 'order_return': mv(it, doc.shop_id, -it.qty, 'order_return'); break;
             case 'writeoff': mv(it, doc.shop_id, -it.qty, 'writeoff'); break;
             case 'transfer': {
-              need(it.fact <= it.qty, 'You cannot receive more than was sent');
               const src = priceRow(db, it.product_id, doc.shop_id), dst = priceRow(db, it.product_id, doc.to_shop_id);
-              receive(db, doc.to_shop_id, docId, { product_id: it.product_id, supply: src.supply, retail: dst.retail || src.retail }, it.fact, u.id, 'transfer_in');
-              mv(it, doc.shop_id, q3(it.qty - it.fact), 'transfer_back');
+              receive(db, doc.to_shop_id, docId, { product_id: it.product_id, supply: src.supply, retail: dst.retail || src.retail }, it.fact, u.id, 'transfer_in', got, false);
+              mv(it, doc.shop_id, q3(it.qty - it.fact), 'transfer_back', minusLots(sent, got));
               break;
             }
             case 'stocktaking': {
               const d = q3(it.fact_qty - it.qty);
               if (d) move(db, { product: it.product_id, shop: doc.shop_id, qty: d, kind: 'stocktaking', ref: docId, user: u.id, allowNegative: true });
+              countLots(db, p, doc.shop_id, sent, it.fact_lots === null ? null : readLots(it.fact_lots));
               break;
             }
             case 'repricing':
@@ -358,9 +465,10 @@ export function advanceDocument(db: Db, u: User, docId: string, action: 'send' |
         if (doc.type === 'stocktaking' && doc.full_count) {
           // A full count means that anything not counted is not there.
           for (const s of db.all('SELECT s.product_id, s.qty FROM stock s WHERE s.shop_id=? AND s.qty<>0 AND s.product_id NOT IN (SELECT product_id FROM document_items WHERE doc_id=?)', doc.shop_id, docId)) {
-            const pr = priceRow(db, s.product_id, doc.shop_id);
-            db.insert('document_items', { id: id(), doc_id: docId, product_id: s.product_id, qty: s.qty, fact_qty: 0, supply: pr.supply, retail: pr.retail });
+            const pr = priceRow(db, s.product_id, doc.shop_id), was = stockLots(db, s.product_id, doc.shop_id);
+            db.insert('document_items', { id: id(), doc_id: docId, product_id: s.product_id, qty: s.qty, fact_qty: 0, lots: JSON.stringify(was), fact_lots: '[]', supply: pr.supply, retail: pr.retail });
             move(db, { product: s.product_id, shop: doc.shop_id, qty: -s.qty, kind: 'stocktaking', ref: docId, user: u.id, allowNegative: true });
+            countLots(db, product(db, s.product_id), doc.shop_id, was, []);
           }
         }
         set('finished');
@@ -633,16 +741,18 @@ export function loadPromos(db: Db): Promo[] {
 }
 export type SaleIn = {
   client_ref: string; cashbox_id: string; held_id?: string | null; customer_id?: string | null; promo_code?: string | null; comment?: string;
-  lines: { product_id: string; qty: number; seller_id?: string | null; manual?: Manual | null; price?: number }[];
+  lines: { product_id: string; qty: number; seller_id?: string | null; manual?: Manual | null; price?: number; lots?: Lot[] }[];
   cart_manual?: Manual | null;
-  returns?: { item_id: string; qty: number }[];
+  returns?: { item_id: string; qty: number; lots?: Lot[] }[];
   payments: { payment_type_id: string; amount: number }[];
   cashback?: number; gift?: { code: string; amount: number } | null; debt?: { amount: number; due_date?: string | null } | null;
   /** Set for sales made while the till had no connection. */
   offline?: { at: string } | null;
 };
-type RetLine = { item: Row; qty: number; sum: number; supply: number; discount: number };
+type RetLine = { item: Row; qty: number; lots: Lot[]; sum: number; supply: number; discount: number };
 
+/** The numbers of a sold line that have not come back yet. */
+export const lotsLeft = (db: Db, item: Row): Lot[] => db.all('SELECT lots FROM order_items WHERE ref_item_id=?', item.id).reduce<Lot[]>((left, x) => minusLots(left, readLots(x.lots)), readLots(item.lots));
 function planReturn(db: Db, u: User, list: SaleIn['returns']) {
   if (!list?.length) return null;
   must(u, 'sales.return');
@@ -659,7 +769,7 @@ function planReturn(db: Db, u: User, list: SaleIn['returns']) {
     need(q3(done + qty) <= item.qty, 'You cannot return more than was sold');
     // Cumulative rounding: returning everything in pieces gives back exactly what was paid.
     const part = (v: number) => Math.round((v * (done + qty)) / item.qty) - Math.round((v * done) / item.qty);
-    lines.push({ item, qty, sum: part(item.total), supply: part(item.supply_sum), discount: part(item.discount) });
+    lines.push({ item, qty, lots: partLots(product(db, item.product_id), lotsLeft(db, item), q3(item.qty - done), qty, r.lots), sum: part(item.total), supply: part(item.supply_sum), discount: part(item.discount) });
   }
   const o = order!;
   mustShop(u, o.shop_id);
@@ -752,9 +862,9 @@ export function createSale(db: Db, u: User, d: SaleIn) {
 
     if (ret) {
       for (const l of ret.lines) {
-        db.insert('order_items', { id: id(), order_id: order, kind: 'return', ref_item_id: l.item.id, product_id: l.item.product_id, seller_id: l.item.seller_id, qty: l.qty, price: l.item.price, supply_sum: l.supply, discount: l.discount, total: l.sum, vat_rate: l.item.vat_rate, vat: vatIn(l.sum, l.item.vat_rate) });
+        db.insert('order_items', { id: id(), order_id: order, kind: 'return', ref_item_id: l.item.id, product_id: l.item.product_id, seller_id: l.item.seller_id, qty: l.qty, price: l.item.price, supply_sum: l.supply, discount: l.discount, total: l.sum, vat_rate: l.item.vat_rate, vat: vatIn(l.sum, l.item.vat_rate), lots: JSON.stringify(l.lots) });
         db.run('UPDATE order_items SET returned_qty=? WHERE id=?', q3(l.item.returned_qty + l.qty), l.item.id);
-        for (const x of parts(db, product(db, l.item.product_id))) move(db, { product: x.id, shop, qty: q3(x.qty * l.qty), kind: 'return', ref: order, user: u.id });
+        for (const x of parts(db, product(db, l.item.product_id))) move(db, { product: x.id, shop, qty: q3(x.qty * l.qty), kind: 'return', ref: order, user: u.id, lots: l.lots });
       }
       db.run('UPDATE orders SET returned_sum=returned_sum+? WHERE id=?', ret.sum, ret.order.id);
       if (ret.debtCancel) db.run('UPDATE debts SET cancelled=cancelled+? WHERE id=?', ret.debtCancel, ret.debt!.id);
@@ -762,13 +872,13 @@ export function createSale(db: Db, u: User, d: SaleIn) {
     }
     const common = vatRate(db.setting('vat'));
     lines.forEach((l, i) => {
-      const { p, qty, price } = products[i], ql = quote.lines[i], rate = p.vat ?? common;
+      const { p, qty, price } = products[i], ql = quote.lines[i], rate = p.vat ?? common, lots = cleanLots(p, l.lots);
       let cost = p.type === 'service' ? priceRow(db, p.id, shop).supply * qty : 0;
       for (const x of parts(db, p)) {
         cost += priceRow(db, x.id, shop).supply * x.qty * qty;
-        move(db, { product: x.id, shop, qty: -q3(x.qty * qty), kind: 'sale', ref: order, user: u.id, at, allowNegative: !!offline });
+        move(db, { product: x.id, shop, qty: -q3(x.qty * qty), kind: 'sale', ref: order, user: u.id, at, allowNegative: !!offline, lots });
       }
-      db.insert('order_items', { id: id(), order_id: order, kind: 'sale', product_id: p.id, seller_id: l.seller_id || u.id, qty, price, supply_sum: Math.round(cost), discount: ql.base - ql.total, total: ql.total, vat_rate: rate, vat: vatIn(ql.total, rate), promo_id: ql.promo_id, promo_sum: ql.promo });
+      db.insert('order_items', { id: id(), order_id: order, kind: 'sale', product_id: p.id, seller_id: l.seller_id || u.id, qty, price, supply_sum: Math.round(cost), discount: ql.base - ql.total, total: ql.total, vat_rate: rate, vat: vatIn(ql.total, rate), promo_id: ql.promo_id, promo_sum: ql.promo, lots: JSON.stringify(lots) });
     });
     for (const p of pays) cashOp(db, u, { kind: p.amount > 0 ? 'sale' : 'return', cashbox_id: box.id, payment_type_id: p.payment_type_id, amount: p.amount, ref_id: order, at });
     if (customer && (cashback || earned)) db.run('UPDATE customers SET cashback=cashback+? WHERE id=?', earned - cashback, customer.id);
@@ -788,7 +898,7 @@ export function createSale(db: Db, u: User, d: SaleIn) {
 
 /** A wrong sale is not deleted. It stays with who cancelled it and why, and a full return dated today takes back its goods and money, so finished days do not change. */
 export function voidSale(db: Db, u: User, orderId: string, d: Row) {
-  must(u, 'sales.return');
+  if (!u.is_owner) throw new AppError('Only the owner can cancel a sale', 403);
   const reason = String(d.reason ?? '').trim().slice(0, 500);
   need(reason, 'Write the reason');
   return db.tx(() => {

@@ -16,6 +16,7 @@ import { Dashboard, Finance } from './reports.tsx';
 import { Customers } from './customers.tsx';
 import { Notices } from './notices.tsx';
 import { Leftovers } from './stock.tsx';
+import { SapPage } from './sap.tsx';
 import { CashDesk } from './kassa.tsx';
 import { Account } from './account.tsx';
 import { Settings } from './settings.tsx';
@@ -43,7 +44,8 @@ const NAV: Group[] = [
   // 'owner' is no right of any role, so only owners get this page.
   { path: 'notifications', label: 'Notifications', icon: Bell, subs: [{ path: 'notifications', label: 'Notifications', any: ['owner'], view: () => <Notices /> }] },
   { path: 'kassa', label: 'Cash desk', icon: Wallet, subs: [{ path: 'kassa', label: 'Cash desk', any: ['sales.sell'], view: () => <CashDesk /> }] },
-  { path: 'settings', label: 'Settings', icon: Settings2, subs: [{ path: 'settings', label: 'Settings', any: ['settings.manage'], view: () => <Settings /> }] },
+  { path: 'settings', label: 'Settings', icon: Settings2, subs: [{ path: 'settings', label: 'Settings', any: ['settings.manage'], view: () => <Settings /> },
+    { path: 'settings/sap', label: 'SAP', any: ['owner'], view: () => <SapPage /> }] },
 ];
 const Mark = () => <svg viewBox="40 45 600 600" className="mark" aria-hidden><g fill="#fc6902" stroke="#fc6902" strokeWidth="10" strokeLinejoin="round"><path d="M300 62 L62 200 L62 455 Q300 340 300 62 Z" /><path d="M380 62 L618 200 L618 455 Q380 340 380 62 Z" /><path d="M135 510 Q340 385 545 510 L340 628 Z" /></g></svg>;
 const LangPick = () => <Select aria-label={t('Language')} value={lang()} options={LANGS} onChange={(v) => { setLang(v); location.reload(); }} />;

@@ -6,6 +6,7 @@ import { Badge, Confirm, Loading, Modal, Photo, ProductSearch, Qty, SearchBox, T
 import { download } from './xlsx.ts';
 import { printReport } from './print.tsx';
 import { docName } from './warehouse.tsx';
+import { lotText, NumbersButton } from './numbers.tsx';
 
 /** One stocktaking on a screen of its own: scan, then look at the result and finish. */
 export function Inventory({ id }: { id: string }) {
@@ -18,7 +19,7 @@ export function Inventory({ id }: { id: string }) {
   const chain = useRef(Promise.resolve()), latest = useRef<Any | null>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const save = () => (chain.current = chain.current.catch(() => {}).then(async () => {
     const x = latest.current; if (!x) return;
-    await post('/documents', { id: x.id, type: x.type, shop_id: x.shop_id, comment: x.comment, full_count: x.full_count, items: x.items.map((i: Any) => ({ product_id: i.product_id, fact_qty: i.fact_qty || 0 })) });
+    await post('/documents', { id: x.id, type: x.type, shop_id: x.shop_id, comment: x.comment, full_count: x.full_count, items: x.items.map((i: Any) => ({ product_id: i.product_id, fact_qty: i.fact_qty || 0, fact_lots: i.fact_lots ?? undefined })) });
     if (latest.current === x) { latest.current = null; setUnsaved(false); await store(local, null).catch(() => {}); }
   }));
   const pull = async () => { try { setD(await get(`/documents/${id}`)); setErr(null); } catch (e) { setErr((e as Error).message); } };
@@ -39,8 +40,9 @@ export function Inventory({ id }: { id: string }) {
     clearTimeout(timer.current); timer.current = setTimeout(() => void save().catch((e) => toast(t(e.message), true)), 700);
   };
   // The line a product gets when it is first counted.
-  const line = (p: Any, fact_qty: number) => ({ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, qty: p.qty, fact_qty, supply: p.supply ?? 0, retail: p.retail });
+  const line = (p: Any, fact_qty: number) => ({ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, series: p.series, qty: p.qty, fact_qty, supply: p.supply ?? 0, retail: p.retail });
   const count = (pid: string, fact_qty: any) => change(d.items.some((x: Any) => x.product_id === pid) ? d.items.map((x: Any) => (x.product_id === pid ? { ...x, fact_qty } : x)) : [{ ...line(by.get(pid)!, 0), fact_qty }, ...d.items]);
+  const setLots = (pid: string, fact_lots: Any[]) => change(d.items.map((x: Any) => (x.product_id === pid ? { ...x, fact_lots } : x)));
   const add = (p: Any) => {
     const has = d.items.find((i: Any) => i.product_id === p.id);
     if (has) change(d.items.map((i: Any) => (i === has ? { ...i, fact_qty: q3((Number(i.fact_qty) || 0) + (mode === 'scan' ? 1 : 0)) } : i)));
@@ -72,6 +74,7 @@ export function Inventory({ id }: { id: string }) {
       { key: 'photo', label: t('Photo'), wide: true, render: (i) => <Photo id={i.photo} /> }, { key: 'name', label: t('Name') }, { key: 'sku', label: t('SKU'), wide: true, render: (i) => i.sku || '—' }, { key: 'barcode', label: t('Barcode'), wide: true },
       { key: 'qty', label: t('Expected'), right: true, render: (i) => num(i.qty) },
       { key: 'fact', label: t('Counted'), right: true, render: (i) => (edit ? <Qty aria-label={`${t('Counted')}: ${i.name}`} divisible={!!i.divisible} value={i.fact_qty} onChange={(v) => { setKept((k) => new Set(k).add(i.id)); count(i.id, v); }} /> : num(i.fact)) },
+      ...(rows.some((i) => i.series) ? [{ key: 'lots', label: t('Numbers'), render: (i: Any) => !i.series ? '—' : edit && i.fact > 0 ? <NumbersButton name={i.name} series={i.series} divisible={!!i.divisible} qty={i.fact} value={i.fact_lots ?? []} onChange={(l) => setLots(i.id, l)} /> : lotText(i.fact_lots) || '—' }] : []),
       { key: 'diff', label: t('Difference'), right: true, render: (i) => <b className={i.diff < 0 ? 'neg' : i.diff > 0 ? 'pos-n' : ''}>{i.diff > 0 ? '+' : ''}{num(i.diff)}</b> },
       ...(edit ? [{ key: 'x', label: '', right: true, render: (i: Any) => scanned.has(i.id) && <button className="icon" aria-label={`${t('Remove')}: ${i.name}`} onClick={() => change(d.items.filter((x: Any) => x.product_id !== i.id))}><Trash2 size={18} /></button> }] : [])]} /></>;
 

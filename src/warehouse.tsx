@@ -5,6 +5,7 @@ import { dateTime, get, load, localDay, num, post, q3, store, type Any } from '.
 import { STATUS, Badge, Check, Chips, Confirm, Field, Loading, Modal, Money, Page, ProductSearch, Qty, SearchBox, Select, Table, Tabs, Text, useAct, useApp, useCatalog, useLoad, words, SupplierField } from './ui.tsx';
 import { FileDrawer, TransferFile } from './import.tsx';
 import { download } from './xlsx.ts';
+import { lotText, NumbersButton, type Lot } from './numbers.tsx';
 
 const TYPES: [string, string, string, string][] = [
   // type, page title, permission, button that completes a draft
@@ -109,7 +110,7 @@ function NewInventory({ onClose }: { onClose: () => void }) {
 
 function Doc({ id, type, onClose, first }: { first: Any; id: string; type: (typeof TYPES)[0]; onClose: () => void }) {
   const [kind, label, perm, go] = type, { boot, shop, can, toast } = useApp(), cat = useCatalog(), { act, busy } = useAct();
-  const [d, setD] = useState<Any | null>(id === 'new' ? { type: kind, status: 'draft', shop_id: shop, items: [], full_count: 0, ...first } : null), [err, setErr] = useState<string | null>(null), [dirty, setDirty] = useState(false), [ask, setAsk] = useState<string | null>(null), [facts, setFacts] = useState<Record<string, number | ''>>({}), [mode, setMode] = useState<Any>({ kind: 'percent', v: '' });
+  const [d, setD] = useState<Any | null>(id === 'new' ? { type: kind, status: 'draft', shop_id: shop, items: [], full_count: 0, ...first } : null), [err, setErr] = useState<string | null>(null), [dirty, setDirty] = useState(false), [ask, setAsk] = useState<string | null>(null), [facts, setFacts] = useState<Record<string, number | ''>>({}), [factLots, setFactLots] = useState<Record<string, Lot[]>>({}), [mode, setMode] = useState<Any>({ kind: 'percent', v: '' });
   const local = `doc:${kind}:${id === 'new' ? first.shop_id ?? shop : id}`;
   const pull = async (x: string) => { try { const r = await get(`/documents/${x}`); setD(r); setDirty(false); setFacts(Object.fromEntries(r.items.map((i: Any) => [i.product_id, i.fact_qty ?? i.qty]))); } catch (e) { setErr((e as Error).message); } };
   // Unsaved counting work stays on the device, so losing the connection or closing the tab does not lose it.
@@ -121,15 +122,26 @@ function Doc({ id, type, onClose, first }: { first: Any; id: string; type: (type
   const add = (p: Any) => {
     const has = d.items.find((i: Any) => i.product_id === p.id), k = count ? 'fact_qty' : 'qty';
     if (has) { if (!price) item(p.id, { [k]: q3((Number(has[k]) || 0) + 1) }); }
-    else change({ items: [{ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, unit: p.unit, qty: count ? p.qty : 1, fact_qty: count ? 1 : null, supply: p.supply ?? undefined, retail: p.retail, was: p.retail }, ...d.items] });
+    else change({ items: [{ product_id: p.id, name: p.name, barcode: p.barcode, divisible: p.divisible, series: p.series, unit: p.unit, qty: count ? p.qty : 1, fact_qty: count ? 1 : null, supply: p.supply ?? undefined, retail: p.retail, was: p.retail }, ...d.items] });
   };
-  const save = async (): Promise<string> => { const r = await post('/documents', { ...d, id: d.id, items: d.items.map((i: Any) => ({ product_id: i.product_id, qty: i.qty, fact_qty: i.fact_qty, supply: cost ? i.supply : undefined, retail: i.retail })) }); await store(local, null).catch(() => {}); return r.id; };
-  const advance = (a: string) => act(async () => { const x = draft && dirty ? await save() : d.id ?? (await save()); await post(`/documents/${x}/${a}`, { facts: a === 'finish' && two ? facts : {} }); onClose(); }, 'Done');
+  const save = async (): Promise<string> => { const r = await post('/documents', { ...d, id: d.id, items: d.items.map((i: Any) => ({ product_id: i.product_id, qty: i.qty, fact_qty: i.fact_qty, lots: i.lots, fact_lots: i.fact_lots, supply: cost ? i.supply : undefined, retail: i.retail })) }); await store(local, null).catch(() => {}); return r.id; };
+  const advance = (a: string) => act(async () => { const x = draft && dirty ? await save() : d.id ?? (await save()); await post(`/documents/${x}/${a}`, { facts: a === 'finish' && two ? facts : {}, fact_lots: a === 'finish' && two ? factLots : {} }); onClose(); }, 'Done');
   const next = two && draft ? 'send' : 'finish', here = boot.shops.map((s: Any) => s.id);
   const canFinish = kind === 'transfer' && d.status === 'sent' ? here.includes(d.to_shop_id) : here.includes(d.shop_id);
   const active = (draft || (d.status === 'sent' && two)) && can(perm) && canFinish;
   const warn = next === 'send' ? (kind === 'transfer' ? 'The goods will leave this shop’s stock now.' : 'The order will be marked as sent. Stock changes when it arrives.') : count ? (d.full_count ? 'Everything that is not in the list will be set to zero.' : 'Stock will be corrected to the counted quantities.') : price ? 'The new prices apply at once.' : 'Stock will change. This cannot be undone.';
   const showFact = two && d.status !== 'draft' && d.status !== 'cancelled', known = new Map(cat.products.map((p) => [p.id, p]));
+  // Numbers are new when goods arrive, and chosen from the stock when they leave.
+  const receiving = d.status === 'sent' && active, outgoing = ['transfer', 'writeoff', 'order_return'].includes(kind);
+  const numbers = (i: Any) => {
+    if (!i.series || price) return null;
+    const own = { name: i.name, series: i.series, divisible: !!i.divisible };
+    if (receiving) { const q = Number(facts[i.product_id]) || 0; return q > 0 && (kind === 'order' || (i.lots?.length > 0 && q < i.qty)) ? <NumbersButton {...own} qty={q} from={kind === 'transfer' ? i.lots : undefined} value={factLots[i.product_id] ?? (kind === 'order' ? i.lots : []) ?? []} onChange={(l) => setFactLots({ ...factLots, [i.product_id]: l })} /> : <small>{lotText(i.lots)}</small>; }
+    // What a supplier will send is not known when ordering.
+    if (!edit || kind === 'order') return <small>{lotText(i.fact_lots ?? i.lots)}</small>;
+    if (count) return <NumbersButton {...own} qty={Number(i.fact_qty) || 0} value={i.fact_lots ?? []} onChange={(l) => item(i.product_id, { fact_lots: l })} />;
+    return <NumbersButton {...own} qty={Number(i.qty) || 0} from={outgoing ? known.get(i.product_id)?.lots ?? [] : undefined} value={i.lots ?? []} onChange={(l) => item(i.product_id, { lots: l })} />;
+  };
   const sum = d.items.reduce((s: number, i: Any) => s + (showFact ? Number(facts[i.product_id]) || 0 : Number(count ? i.fact_qty : i.qty) || 0) * ((cost ? i.supply : i.retail) || 0), 0);
   return <Modal wide title={`${t(label)}${d.number ? ` #${d.number}` : ''}`} onClose={onClose} footer={<>
     {(draft ? !!d.id : d.status === 'sent' && here.includes(d.shop_id)) && can(perm) && <button className="btn" disabled={busy} onClick={() => setAsk('cancel')}>{t('Cancel the document')}</button>}
@@ -147,7 +159,7 @@ function Doc({ id, type, onClose, first }: { first: Any; id: string; type: (type
     {edit && (cat.error ? <Loading error={cat.error} retry={cat.reload} /> : <ProductSearch autoFocus products={cat.products} filter={(p) => price || p.type === 'product'} onPick={add} />)}
     {edit && price && d.items.length > 0 && <div className="row wrap"><Select aria-label={t('Change prices')} value={mode.kind} onChange={(k) => setMode({ ...mode, kind: k })} options={[{ id: 'percent', name: t('Change by, %') }, ...(cost ? [{ id: 'markup', name: t('Markup on supply price, %') }] : []), { id: 'fixed', name: t('Set one price') }]} /><Text inputMode="decimal" aria-label={t('Value')} value={mode.v} onChange={(v) => setMode({ ...mode, v: v.replace(',', '.').replace(/[^\d.-]/g, '') })} /><button className="btn" disabled={!Number.isFinite(parseFloat(mode.v))} onClick={() => { const v = parseFloat(mode.v); change({ items: d.items.map((i: Any) => ({ ...i, retail: Math.max(0, mode.kind === 'fixed' ? Math.round(v) : Math.round(((mode.kind === 'markup' ? i.supply || 0 : i.was ?? known.get(i.product_id)?.retail ?? i.retail) * (1 + v / 100)) / 100) * 100) })) }); }}>{t('Apply to all')}</button></div>}
     {d.items.length > 0 && <div className="table-wrap"><table className="edit"><thead><tr><th>{t('Product')}</th>{count && <th className="r">{t('Expected')}</th>}{!price && <th className="r">{t(count ? 'Counted' : showFact ? 'Sent' : 'Quantity')}</th>}{showFact && <th className="r">{t('Received')}</th>}{count && <th className="r">{t('Difference')}</th>}{['import', 'order'].includes(kind) && cost && <th className="r">{t('Supply price')}</th>}{price && <th className="r">{t('Price now')}</th>}{['import', 'order', 'repricing'].includes(kind) && <th className="r">{t(price ? 'New price' : 'Price')}</th>}{edit && <th />}</tr></thead>
-      <tbody>{d.items.map((i: Any) => { const p = known.get(i.product_id); return <tr key={i.product_id}><td>{i.name}<small>{i.barcode}</small></td>
+      <tbody>{d.items.map((i: Any) => { const p = known.get(i.product_id); return <tr key={i.product_id}><td>{i.name}<small>{i.barcode}</small>{numbers(i)}</td>
         {count && <td className="r">{num(i.qty)}</td>}
         {!price && <td className="r">{edit ? <Qty aria-label={`${t('Quantity')}: ${i.name}`} divisible={!!i.divisible} value={count ? i.fact_qty : i.qty} onChange={(v) => item(i.product_id, count ? { fact_qty: v } : { qty: v })} /> : num(count ? i.fact_qty : i.qty)}</td>}
         {showFact && <td className="r">{d.status === 'sent' && active ? <Qty aria-label={`${t('Received')}: ${i.name}`} divisible={!!i.divisible} value={facts[i.product_id] ?? ''} onChange={(v) => setFacts({ ...facts, [i.product_id]: v })} /> : num(i.fact_qty)}</td>}

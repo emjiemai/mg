@@ -3,6 +3,7 @@ export const FIELDS = ['name', 'barcode', 'sku', 'category', 'brand', 'supplier'
 
 const RUSSIAN: Record<string, string> = {
   'наименование': 'name', 'артикул': 'sku', 'баркод': 'barcode', 'кол-во': 'qty', 'цена поставки (usd)': 'supply_usd', 'розничная цена (uzs)': 'retail',
+  'серийный номер': 'serial', 'серийные номера': 'serial', 'партийный номер': 'batch', 'номер партии': 'batch', 'партия': 'batch', 'serial number': 'serial', 'batch number': 'batch',
   'категория': 'category', 'бренд': 'brand', 'единица измерения': 'unit', 'поставщик': 'supplier', 'описание': 'description',
 };
 /** These columns are kept as extra fields of the product, under the same name. */
@@ -37,7 +38,7 @@ export function parseRows([head = [], ...body]: string[][]): ImportRow[] {
     keys.forEach((k, i) => {
       const v = (cells[i] ?? '').trim();
       if (EXTRA.includes(k)) { if (v) traits[k] = v; }
-      else if (FIELDS.includes(k) || k === 'supply_usd' || k === 'description') row[k] = v;
+      else if (FIELDS.includes(k) || k === 'supply_usd' || k === 'description' || k === 'serial' || k === 'batch') row[k] = v;
     });
     for (const k of ['supply', 'supply_usd', 'retail', 'qty']) if (row[k]) {
       try { row[k] = number(row[k]!, k === 'supply' || k === 'retail'); } catch (e) { throw new Error(`Row ${n + 2}: ${(e as Error).message}`); }

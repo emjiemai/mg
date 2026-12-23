@@ -299,3 +299,73 @@ test('a new product sent twice with the same reference is created once', () => {
   assert.equal(x.db.all("SELECT id FROM products WHERE name='Twice'").length, 1);
   assert.throws(() => c.saveProduct(x.db, x.u, { name: 'Bad', ref: 'x' }));
 });
+
+/* ── Serial and batch numbers ── */
+const one = (...codes: string[]) => codes.map((code) => ({ code, qty: 1 }));
+function numbered(series: number) {
+  const t = shop(), p = c.saveProduct(t.db, t.u, { name: 'N', retail: 100, supply: 50, series }), codes = (s = t.s) => c.stockLots(t.db, p, s).map((l) => `${l.code}:${l.qty}`).join(' ');
+  const doc = (type: string, item: any, o: any = {}) => c.saveDocument(t.db, t.u, { type, shop_id: t.s, items: [{ product_id: p, ...item }], ...o });
+  const run = (type: string, item: any, o: any = {}) => { const d = doc(type, item, o); c.advanceDocument(t.db, t.u, d, 'finish'); return d; };
+  const sale = (qty: number, lots?: c.Lot[], o: any = {}) => t.sell({ lines: [{ product_id: p, qty, lots }], ...o }, 100 * qty);
+  return { ...t, p, codes, doc, run, sale };
+}
+test('serial numbers follow each unit through receipt, sale and return', () => {
+  const t = numbered(1);
+  assert.throws(() => t.run('import', { qty: 2 }), /Enter the numbers: N/);
+  assert.throws(() => t.run('import', { qty: 2, lots: one('A') }), /Enter the numbers/);
+  assert.throws(() => t.run('import', { qty: 2, lots: one('A', 'A') }), /A is listed twice/);
+  t.run('import', { qty: 3, lots: one('A', 'B', 'C') });
+  assert.throws(() => t.run('import', { qty: 1, lots: one('B') }), /Serial number B is already in stock/);
+  assert.throws(() => t.sale(1), /Enter the numbers/);
+  assert.throws(() => t.sale(1, one('Z')), /Number Z is not in stock/);
+  assert.throws(() => t.sale(1, one('A', 'B')), /Too many numbers/);
+  assert.equal(t.codes(), 'A:1 B:1 C:1'); assert.equal(t.st(t.p), 3);
+  const o = t.sale(2, one('A', 'C')); assert.equal(t.codes(), 'B:1');
+  const item_id = t.items(o.id)[0]!.id, back = (qty: number, lots?: c.Lot[]) => t.sell({ comment: 'x', returns: [{ item_id, qty, lots }] }, -100 * qty);
+  assert.throws(() => back(1), /Enter the numbers/);
+  assert.throws(() => back(1, one('B')), /Number B was not among these goods/);
+  back(1, one('C')); assert.equal(t.codes(), 'B:1 C:1');
+  back(1); assert.equal(t.codes(), 'B:1 C:1 A:1');
+});
+test('a cancelled sale puts its numbers back, and an offline sale is never refused', () => {
+  const t = numbered(1); t.run('import', { qty: 2, lots: one('A', 'B') });
+  c.voidSale(t.db, t.u, t.sale(2, one('A', 'B')).id, { reason: 'x' }); assert.equal(t.codes(), 'A:1 B:1');
+  t.sale(1, one('Q'), { offline: { at: new Date().toISOString() } }); assert.equal(t.st(t.p), 1); assert.equal(t.codes(), 'A:1 B:1');
+  // The count then has to say which one is really there.
+  assert.throws(() => t.run('stocktaking', { fact_qty: 1 }), /Enter the numbers/);
+  t.run('stocktaking', { fact_qty: 1, fact_lots: one('B') }); assert.equal(t.codes(), 'B:1');
+});
+test('batches are split, transferred in part and written off', () => {
+  const t = numbered(2), to = c.createShop(t.db, { name: 'B' });
+  t.run('import', { qty: 10, lots: [{ code: 'L1', qty: 6 }, { code: 'L2', qty: 4 }] });
+  t.sale(3, [{ code: 'L1', qty: 1 }, { code: 'L2', qty: 2 }]); assert.equal(t.codes(), 'L1:5 L2:2');
+  const d = t.doc('transfer', { qty: 4, lots: [{ code: 'L1', qty: 2 }, { code: 'L2', qty: 2 }] }, { to_shop_id: to });
+  c.advanceDocument(t.db, t.u, d, 'send'); assert.equal(t.codes(), 'L1:3');
+  assert.throws(() => c.advanceDocument(t.db, t.u, d, 'finish', { [t.p]: 3 }), /Enter the numbers/);
+  c.advanceDocument(t.db, t.u, d, 'finish', { [t.p]: 3 }, { [t.p]: [{ code: 'L1', qty: 2 }, { code: 'L2', qty: 1 }] });
+  assert.equal(t.codes(to), 'L1:2 L2:1'); assert.equal(t.codes(), 'L1:3 L2:1');
+  t.run('writeoff', { qty: 1, lots: one('L2') }, { reason: 'x' }); assert.equal(t.codes(), 'L1:3');
+  assert.throws(() => c.saveProduct(t.db, t.u, { id: t.p, name: 'N', series: 1 }), /cannot be changed/);
+  t.run('stocktaking', { fact_qty: 0 }); assert.equal(t.codes(), '');
+});
+test('an order gets its numbers on arrival', () => {
+  const t = numbered(1), d = t.doc('order', { qty: 2 }, { supplier_id: c.byName(t.db, 'suppliers', 'S') });
+  c.advanceDocument(t.db, t.u, d, 'send');
+  assert.throws(() => c.advanceDocument(t.db, t.u, d, 'finish', {}), /Enter the numbers/);
+  c.advanceDocument(t.db, t.u, d, 'finish', { [t.p]: 1 }, { [t.p]: one('A') }); assert.equal(t.codes(), 'A:1');
+});
+test('stock from before numbers can be sold, and a count gives it numbers', () => {
+  const t = shop(), p = t.add('Old', 100, 50, 3);
+  c.saveProduct(t.db, t.u, { id: p, name: 'Old', series: 1 });
+  t.sell({ lines: [{ product_id: p, qty: 1 }] }, 100);
+  c.advanceDocument(t.db, t.u, c.saveDocument(t.db, t.u, { type: 'stocktaking', shop_id: t.s, items: [{ product_id: p, fact_qty: 2, fact_lots: one('X', 'Y') }] }), 'finish');
+  assert.deepEqual(c.stockLots(t.db, p, t.s), one('X', 'Y')); assert.equal(t.st(p), 2);
+  assert.throws(() => t.sell({ lines: [{ product_id: p, qty: 1 }] }, 100), /Enter the numbers/);
+});
+test('a file brings serial and batch numbers', () => {
+  const t = shop(), load = (r: any) => c.importProducts(t.db, t.u, [{ retail: '10', ...r }], t.s), lots = (name: string) => c.stockLots(t.db, t.db.get('SELECT id FROM products WHERE name=?', name)!.id, t.s);
+  load({ name: 'S', qty: '2', serial: 'A, B' }); assert.deepEqual(lots('S'), one('A', 'B'));
+  load({ name: 'P', qty: '8', batch: 'L1:5, L2:3' }); load({ name: 'P', qty: '4', batch: 'L1' }); assert.deepEqual(lots('P'), [{ code: 'L1', qty: 9 }, { code: 'L2', qty: 3 }]);
+  assert.throws(() => load({ name: 'S', qty: '1', batch: 'L' }), /Row 2: this product has serial numbers/);
+  assert.throws(() => load({ name: 'P', qty: '8', batch: 'L1, L2' }), /write the quantity of each batch/);
+});

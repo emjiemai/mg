@@ -159,13 +159,14 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
 
   /* ── Catalog ── */
   const productRows = (u: User, shop: string) => {
-    const seeCost = can(u, 'products.cost');
+    const seeCost = can(u, 'products.cost'), lots = new Map<string, core.Lot[]>();
+    for (const l of db.all('SELECT product_id, code, qty FROM lots WHERE shop_id=? ORDER BY rowid', shop)) lots.set(l.product_id, [...(lots.get(l.product_id) ?? []), { code: l.code, qty: l.qty }]);
     return db.all(`SELECT p.*, COALESCE(pr.retail,0) retail, COALESCE(pr.supply,0) supply, COALESCE(s.qty,0) qty, COALESCE(h.q,0) held,
       (SELECT COALESCE(SUM(qty),0) FROM stock WHERE product_id=p.id) qty_all,
       (SELECT id FROM photos WHERE product_id IN(p.id,p.parent_id) ORDER BY product_id=p.id DESC, sort LIMIT 1) photo
       FROM products p LEFT JOIN prices pr ON pr.product_id=p.id AND pr.shop_id=? LEFT JOIN stock s ON s.product_id=p.id AND s.shop_id=?
       LEFT JOIN (SELECT product_id, SUM(qty) q FROM held_items WHERE shop_id=? GROUP BY product_id) h ON h.product_id=p.id ORDER BY p.name`, shop, shop, shop)
-      .map((p) => ({ ...p, attributes: json(p.attributes), traits: json(p.traits), supply: seeCost ? p.supply : null }));
+      .map((p) => ({ ...p, attributes: json(p.attributes), traits: json(p.traits), supply: seeCost ? p.supply : null, lots: lots.get(p.id) ?? [] }));
   };
   app.get('/api/catalog', (c) => {
     must(me(c), 'products.view');
@@ -181,7 +182,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
       ...p, attributes: json(p.attributes), traits: json(p.traits),
       photos: db.all('SELECT id FROM photos WHERE product_id=? ORDER BY sort', p.id).map((x) => x.id),
       parts: db.all('SELECT b.product_id, b.qty, p.name FROM bundle_items b JOIN products p ON p.id=b.product_id WHERE bundle_id=?', p.id),
-      shops: db.all(`SELECT s.id, s.name, COALESCE(st.qty,0) qty, COALESCE(pr.retail,0) retail, COALESCE(pr.supply,0) supply FROM shops s LEFT JOIN stock st ON st.shop_id=s.id AND st.product_id=? LEFT JOIN prices pr ON pr.shop_id=s.id AND pr.product_id=? WHERE s.id IN(${marks(shops)})`, p.id, p.id, ...shops).map((x) => ({ ...x, supply: seeCost ? x.supply : null })),
+      shops: db.all(`SELECT s.id, s.name, COALESCE(st.qty,0) qty, COALESCE(pr.retail,0) retail, COALESCE(pr.supply,0) supply FROM shops s LEFT JOIN stock st ON st.shop_id=s.id AND st.product_id=? LEFT JOIN prices pr ON pr.shop_id=s.id AND pr.product_id=? WHERE s.id IN(${marks(shops)})`, p.id, p.id, ...shops).map((x) => ({ ...x, supply: seeCost ? x.supply : null, lots: core.stockLots(db, p.id, x.id) })),
       movements: db.all(`SELECT m.at, m.qty, m.kind, s.name shop, u.name user FROM movements m JOIN shops s ON s.id=m.shop_id LEFT JOIN users u ON u.id=m.user_id WHERE m.product_id=? AND m.shop_id IN(${marks(shops)}) ORDER BY m.id DESC LIMIT 100`, p.id, ...shops),
     });
   });
@@ -261,9 +262,9 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
   /* ── What is left, per product and warehouse ── */
   app.get('/api/stock', (c) => {
     const u = me(c); must(u, 'stock.view'); const shops = myShops(u);
-    return c.json(db.all(`SELECT p.id || ' ' || s.id id, p.name, p.sku, p.barcode, s.id shop_id, s.name shop, COALESCE(st.qty,0) qty
+    return c.json(db.all(`SELECT p.id || ' ' || s.id id, p.name, p.sku, p.barcode, s.id shop_id, s.name shop, COALESCE(st.qty,0) qty, p.series, (SELECT json_group_array(json_object('code', l.code, 'qty', l.qty)) FROM lots l WHERE l.product_id=p.id AND l.shop_id=s.id) lots
       FROM products p JOIN shops s ON s.id IN(${marks(shops)}) LEFT JOIN stock st ON st.product_id=p.id AND st.shop_id=s.id
-      WHERE p.type='product' AND p.is_variative=0 AND (p.archived=0 OR COALESCE(st.qty,0)<>0) ORDER BY p.name, s.name`, ...shops));
+      WHERE p.type='product' AND p.is_variative=0 AND (p.archived=0 OR COALESCE(st.qty,0)<>0) ORDER BY p.name, s.name`, ...shops).map((x) => ({ ...x, lots: json(x.lots) })));
   });
 
   // What has been ordered from suppliers, what has arrived, and what is still on the way. A draft is not ordered yet.
@@ -306,7 +307,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     if (!d) throw new AppError('Document not found', 404);
     const shops = myShops(u);
     if (!shops.includes(d.shop_id) && !shops.includes(d.to_shop_id)) throw new AppError('You have no access to this shop', 403);
-    return c.json({ ...d, items: db.all('SELECT i.*, p.name, p.barcode, p.unit, p.divisible FROM document_items i JOIN products p ON p.id=i.product_id WHERE doc_id=? ORDER BY i.rowid', d.id) });
+    return c.json({ ...d, items: db.all('SELECT i.*, p.name, p.barcode, p.unit, p.divisible, p.series FROM document_items i JOIN products p ON p.id=i.product_id WHERE doc_id=? ORDER BY i.rowid', d.id).map((i) => ({ ...i, lots: core.readLots(i.lots), fact_lots: i.fact_lots && core.readLots(i.fact_lots) })) });
   });
   /** What became of a record in SAP, so nobody is told "successful" too early. Waits a few seconds; the queue goes on by itself after that. Null when nothing is sent to SAP. */
   const inSap = async (kind: 'sale' | 'stock', ref: string) => {
@@ -315,7 +316,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     return kind === 'sale' && db.get(`SELECT 1 FROM orders o WHERE o.id=? AND ${core.BY_HAND}`, ref) ? { status: 'skipped' } : row();
   };
   app.post('/api/documents', async (c) => c.json({ id: core.saveDocument(db, me(c), await body(c)) }));
-  app.post('/api/documents/:id/:action', async (c) => { const d = await body(c); core.advanceDocument(db, me(c), c.req.param('id'), c.req.param('action') as any, d.facts ?? {}); return c.json({ ok: true, sap: await inSap('stock', c.req.param('id')) }); });
+  app.post('/api/documents/:id/:action', async (c) => { const d = await body(c); core.advanceDocument(db, me(c), c.req.param('id'), c.req.param('action') as any, d.facts ?? {}, d.fact_lots ?? {}); return c.json({ ok: true, sap: await inSap('stock', c.req.param('id')) }); });
 
   /* ── Till ── */
   app.post('/api/sales/quote', async (c) => c.json(core.quoteSale(db, me(c), await body(c))));
@@ -325,8 +326,9 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     const u = me(c); if (!can(u, 'sales.history')) must(u, 'sales.return');
     const r = range(c), term = (c.req.query('q') ?? '').trim();
     const num = /^#?\d{1,9}$/.test(term) ? Number(term.replace('#', '')) : null;
-    const where = num !== null ? 'o.number=?' : term ? 'o.customer_id IN (SELECT id FROM customers WHERE fold(name) LIKE fold(?) OR phone LIKE ?)' : 'o.at>=? AND o.at<?';
-    const args = num !== null ? [num] : term ? [`%${term}%`, `%${term}%`] : [dayStart(r.from), dayEnd(r.to)];
+    const byLot = 'o.id IN (SELECT i.order_id FROM order_items i, json_each(i.lots) j WHERE fold(json_extract(j.value, \'$.code\'))=fold(?))';
+    const where = num !== null ? `(o.number=? OR ${byLot})` : term ? `(o.customer_id IN (SELECT id FROM customers WHERE fold(name) LIKE fold(?) OR phone LIKE ?) OR ${byLot})` : 'o.at>=? AND o.at<?';
+    const args = num !== null ? [num, term] : term ? [`%${term}%`, `%${term}%`, term] : [dayStart(r.from), dayEnd(r.to)];
     return c.json(db.all(`SELECT o.*, s.name shop, cu.name customer, u.name cashier, vu.name void_name, (SELECT number FROM orders v WHERE v.void_order=o.id) undoes, ${core.BY_HAND} sap_by_hand, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id) units, (SELECT GROUP_CONCAT(DISTINCT p.name) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id WHERE x.ref_id=o.id) payments, (SELECT amount FROM debts WHERE order_id=o.id) debt, (SELECT json_group_array(json_object('name', p.name, 'amount', x.amount, 'sap_account', ${core.ACCOUNT_OF})) FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.ref_id=o.id) pays
       FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id LEFT JOIN customers cu ON cu.id=o.customer_id LEFT JOIN users vu ON vu.id=o.void_by WHERE ${where} AND o.shop_id IN(${marks(r.shops)}) ORDER BY o.at DESC LIMIT 1000`, ...args, ...r.shops).map((o) => ({ ...o, pays: json(o.pays) })));
   });
@@ -338,7 +340,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     if (o.cashier_id !== u.id && !can(u, 'sales.history')) must(u, 'sales.return');
     return c.json({
       ...o,
-      items: db.all('SELECT i.id, i.kind, i.product_id, i.qty, i.price, i.discount, i.total, i.returned_qty, i.vat, p.name, p.unit, p.divisible, u.name seller FROM order_items i JOIN products p ON p.id=i.product_id LEFT JOIN users u ON u.id=i.seller_id WHERE order_id=? ORDER BY i.rowid', o.id),
+      items: db.all('SELECT i.id, i.kind, i.product_id, i.qty, i.price, i.discount, i.total, i.returned_qty, i.vat, i.lots, p.name, p.sku, p.unit, p.divisible, p.series, u.name seller FROM order_items i JOIN products p ON p.id=i.product_id LEFT JOIN users u ON u.id=i.seller_id WHERE order_id=? ORDER BY i.rowid', o.id).map((i) => ({ ...i, lots: core.readLots(i.lots), lots_left: i.kind === 'sale' ? core.lotsLeft(db, i) : [] })),
       payments: db.all(`SELECT p.name, x.amount, ${core.ACCOUNT_OF} sap_account FROM cash_ops x JOIN payment_types p ON p.id=x.payment_type_id JOIN cashboxes b ON b.id=x.cashbox_id WHERE x.ref_id=?`, o.id),
       gift: db.get('SELECT COALESCE(SUM(amount),0) a FROM gift_uses WHERE order_id=?', o.id)!.a, debt: db.get('SELECT * FROM debts WHERE order_id=?', o.id) ?? null,
       sap: db.get("SELECT status, sap_num FROM sap_queue WHERE kind='sale' AND ref_id=?", o.id) ?? null,
@@ -546,6 +548,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
   });
   app.post('/api/sap/check', async (c) => { manage(c); return c.json(await sap.check()); });
   app.post('/api/sap/pull', async (c) => c.json(await sap.pull(manage(c))));
+  app.post('/api/sap/numbers', async (c) => c.json(await sap.pullNumbers(manage(c))));
   app.post('/api/sap/compare', async (c) => { manage(c); return c.json(await sap.compare()); });
 
   app.all('/api/*', () => { throw new AppError('Not found', 404); });
