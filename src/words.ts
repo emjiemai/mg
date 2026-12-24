@@ -20,7 +20,6 @@ Apply|Применить|Qo‘llash
 Apply to all|Применить ко всем|Hammasiga qo‘llash
 Archived|В архиве|Arxivda
 Archived: hidden from the till|В архиве: не показывать на кассе|Arxivda: kassada ko‘rinmaydi
-Area, m²|Площадь, м²|Maydoni, m²
 At least 8 characters|Не меньше 8 символов|Kamida 8 ta belgi
 At retail price|По цене продажи|Sotuv narxida
 At supply price|По закупочной цене|Kelish narxida
