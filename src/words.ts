@@ -699,7 +699,12 @@ retail must be a whole number|цена продажи должна быть це
 supply must be a number|закупочная цена должна быть числом|kelish narxi son bo‘lishi kerak
 Backup downloaded|Скачана резервная копия|Zaxira nusxa yuklab olindi
 Backup|Резервная копия|Zaxira nusxa
-One file with all shops, sales, customers and photos. Keep it somewhere private.|Один файл со всеми магазинами, продажами, клиентами и фото. Храните его в надёжном месте.|Barcha do‘konlar, sotuvlar, mijozlar va rasmlar bitta faylda. Uni ishonchli joyda saqlang.
+One file with the shops, sales, customers and photos of this division. Garmin and Primus each have their own file: download both, and keep them somewhere private.|Один файл с магазинами, продажами, клиентами и фото этого направления. У Garmin и Primus отдельные файлы: скачайте оба и храните в надёжном месте.|Shu yo‘nalishning do‘konlari, sotuvlari, mijozlari va rasmlari bitta faylda. Garmin va Primus fayllari alohida: ikkalasini ham yuklab oling va ishonchli joyda saqlang.
+Division|Направление|Yo‘nalish
+For cash this employee takes. Empty means the account of the shop.|Для наличных, которые принимает этот сотрудник. Пусто — счёт магазина.|Shu xodim oladigan naqd pul uchun. Bo‘sh bo‘lsa, do‘kon hisobi.
+Managers and sellers work only in this division|Менеджеры и продавцы работают только в этом направлении|Menejer va sotuvchilar faqat shu yo‘nalishda ishlaydi
+An owner sees both.|Владелец видит оба.|Egasi ikkalasini ham ko‘radi.
+An owner works in both divisions. Change this role in Garmin.|Владелец работает в обоих направлениях. Измените эту роль в Garmin.|Egasi ikkala yo‘nalishda ishlaydi. Bu rolni Garminda o‘zgartiring.
 Download a backup|Скачать копию|Nusxani yuklab olish
 Setup code|Код настройки|Sozlash kodi
 The SETUP_CODE value from the server settings|Значение SETUP_CODE из настроек сервера|Server sozlamalaridagi SETUP_CODE qiymati

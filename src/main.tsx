@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Bell, Boxes, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, History, House, LayoutGrid, LogOut, MessageSquareWarning, ScanBarcode, Settings2, ShoppingCart, UserRound, Users, Wallet } from 'lucide-react';
 import { lang, LANGS, setLang, t } from './i18n.ts';
-import { ApiError, flush, get, load, post, queued, store, type Any, type Queued } from './lib.ts';
+import { ApiError, currentDivision, flush, get, load, setDivision, post, queued, store, type Any, type Queued } from './lib.ts';
 import { Ctx, Field, Loading, Modal, Page, Select, Text, type App } from './ui.tsx';
 import { Pos } from './pos.tsx';
 import { AllSales } from './sales.tsx';
@@ -93,7 +93,8 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
       if (!live) return;
       setOnline(up);
       if (up) { const sent = await flush(boot.user.id).catch(() => 0); if (sent && live) { toast(`${t('Offline sales sent')}: ${sent}`); void reload(); } }
-      const list = await queued().catch(() => []); if (live) setWaiting(list);
+      // On a shared device, the unsent sales of the other division are not shown to those who work in this one.
+      const list = (await queued().catch(() => [])).filter((q) => boot.user.is_owner || (q.division ?? 'garmin') === (boot.division ?? 'garmin')); if (live) setWaiting(list);
     };
     void tick(); const i = setInterval(tick, 10_000); addEventListener('online', tick); addEventListener('sale-queued', tick);
     return () => { live = false; clearInterval(i); removeEventListener('online', tick); removeEventListener('sale-queued', tick); };
@@ -123,6 +124,9 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
   const app: App = useMemo(() => ({ boot, reload, shop, setShop: (s) => { localStorage.setItem('shop', s); setShopRaw(s); }, can, toast, wait, done, online, go }), [boot, reload, shop, can, toast, wait, done, online, go]);
   const tab = (x: Sub) => <a key={x.path} href={`#/${x.path}`} aria-current={x === page ? 'page' : undefined} onClick={() => setTop(false)}><span>{t(x.label)}</span>{bell(x.path)}</a>;
   const leave = () => void signOut().catch((e) => toast(t(e.message), true));
+  // An owner switches here; everyone else only sees where they work. The page starts again, so nothing of the other division stays on it.
+  const divs: { id: string; name: string }[] = boot.divisions ?? [], swap = (d: string) => { if (d !== boot.division) { setDivision(d); location.reload(); } };
+  const divPick = divs.length > 1 ? <Select className="shop division" aria-label={t('Division')} value={boot.division} options={divs} onChange={swap} /> : divs[0] ? <p className="division-name">{divs[0].name}</p> : null;
   const account = <><div className="who"><b>{boot.user.name}</b><small>{boot.company}</small></div><LangPick /><a className="btn ghost" href="#/account" aria-current={own ? 'page' : undefined}><UserRound size={18} aria-hidden />{t('My account')}</a><button className="btn ghost" onClick={() => { setMore(false); setProblem(true); }}><MessageSquareWarning size={18} aria-hidden />{t('Report to developer')}</button><button className="btn ghost" onClick={leave}><LogOut size={18} aria-hidden />{t('Sign out')}</button></>;
   const initials = boot.user.name.split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
   const fold = () => { localStorage.setItem('mini', mini ? '' : '1'); setMini(!mini); };
@@ -132,6 +136,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
         <aside>
           <div className="side-head"><div className="brand"><Mark /><b>EMG pos</b></div>
             <button className="side-toggle" onClick={fold} aria-label={t('Main menu')} aria-expanded={!mini}>{mini ? <ChevronsRight size={20} aria-hidden /> : <ChevronsLeft size={20} aria-hidden />}</button></div>
+          {divPick}
           {boot.shops.length > 1 && <Select className="shop" aria-label={t('Shop')} value={shop} options={boot.shops} onChange={app.setShop} />}
           <nav aria-label={t('Main menu')}>{sub
             ? <><button className="nav-back" onClick={() => setTop(true)}><ChevronLeft size={16} aria-hidden /><sub.icon size={20} aria-hidden /><span>{t(sub.label)}</span></button><div className="subnav">{sub.subs.map(tab)}</div></>
@@ -149,7 +154,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
         </main>
         <nav className="bottom" aria-label={t('Main menu')}>{everyday.map(([p, label, Icon]) => <a key={p} href={`#/${p}`} aria-current={page?.path === p ? 'page' : undefined}><Icon size={20} aria-hidden /><span>{t(label)}</span></a>)}<button onClick={() => setMore(true)}><LayoutGrid size={20} aria-hidden /><span>{t('Menu')}</span>{bell('notifications')}</button></nav>
       </div>
-      {more && <Modal title={t('Menu')} onClose={() => setMore(false)}>{boot.shops.length > 1 && <Field label={t('Shop')}><Select value={shop} options={boot.shops} onChange={app.setShop} /></Field>}<div onClick={(e) => { if ((e.target as Element).closest('a')) setMore(false); }}>{groups.map((g) => <nav key={g.path} className="more-list"><h3>{t(g.label)}</h3>{g.subs.map(tab)}</nav>)}<div className="account">{account}</div></div></Modal>}
+      {more && <Modal title={t('Menu')} onClose={() => setMore(false)}>{divs.length > 1 ? <Field label={t('Division')}>{divPick}</Field> : divPick}{boot.shops.length > 1 && <Field label={t('Shop')}><Select value={shop} options={boot.shops} onChange={app.setShop} /></Field>}<div onClick={(e) => { if ((e.target as Element).closest('a')) setMore(false); }}>{groups.map((g) => <nav key={g.path} className="more-list"><h3>{t(g.label)}</h3>{g.subs.map(tab)}</nav>)}<div className="account">{account}</div></div></Modal>}
       {problem && <ReportProblem onClose={() => setProblem(false)} />}
       {showWaiting && <Modal title={t('Sales waiting to be sent')} onClose={() => setShowWaiting(false)}>
         <p>{t('They are saved on this device and are sent automatically when the connection returns.')}</p>
@@ -168,10 +173,12 @@ function Root() {
     try {
       const st = await get('/state');
       if (!st.user) { await store('boot', null).catch(() => {}); return setS({ ready: st.ready, code: st.code, boot: null }); }
+      // Another person may have used this device in the other division.
+      if (st.divisions?.length && !st.divisions.includes(currentDivision())) setDivision(st.divisions[0]);
       const boot = await get('/boot'); await store('boot', boot).catch(() => {}); setS({ ready: true, boot }); setOnline(true);
     } catch (e) {
       const boot = (e as ApiError).offline ? await load<Any>('boot').catch(() => null) : null;
-      if (boot) { setOnline(false); setS({ ready: true, boot }); } else setErr((e as Error).message);
+      if (boot) { if (boot.division) setDivision(boot.division); setOnline(false); setS({ ready: true, boot }); } else setErr((e as Error).message);
     }
   }, []);
   useEffect(() => { void start(); addEventListener('signed-out', start); return () => removeEventListener('signed-out', start); }, [start]);

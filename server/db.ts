@@ -46,6 +46,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS shifts_one_open ON shifts(cashbox_id) WHERE cl
 CREATE TABLE IF NOT EXISTS payment_types(id TEXT PRIMARY KEY, name TEXT NOT NULL, is_cash INTEGER DEFAULT 0, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0);
 -- Where a shop keeps this money in SAP, when it is not the account of the payment type itself.
 CREATE TABLE IF NOT EXISTS shop_accounts(shop_id TEXT NOT NULL REFERENCES shops(id) ON DELETE CASCADE, payment_type_id TEXT NOT NULL REFERENCES payment_types(id) ON DELETE CASCADE, account TEXT NOT NULL, PRIMARY KEY(shop_id, payment_type_id));
+-- Where the money this employee takes is kept in SAP. It goes before the account of the shop.
+CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, payment_type_id TEXT NOT NULL REFERENCES payment_types(id) ON DELETE CASCADE, account TEXT NOT NULL, PRIMARY KEY(user_id, payment_type_id));
 CREATE TABLE IF NOT EXISTS loyalty(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, tiers TEXT NOT NULL, is_default INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE, birth_date TEXT, gender TEXT DEFAULT '', address TEXT DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', card_code TEXT UNIQUE, loyalty_id TEXT REFERENCES loyalty(id), cashback INTEGER NOT NULL DEFAULT 0, shop_id TEXT, created_at TEXT NOT NULL);
 -- Transfers the owner is told about, and how far each owner has read.

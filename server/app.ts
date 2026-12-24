@@ -10,13 +10,25 @@ import { can, must, mustShop, type User } from './core.ts';
 import { dashboard, dayEnd, dayStart, localDay, REPORTS, runReport, type Range } from './reports.ts';
 import { ACCOUNTS, sapConfig, Sap } from './sap.ts';
 import { ALL_PERMISSIONS } from '../shared/permissions.ts';
+import { DIVISIONS, type Division } from '../shared/divisions.ts';
 
 type Env = { Variables: { user: User; token: string } };
-const COOKIE = 'mg_session', DAYS = 14;
+export const COOKIE = 'mg_session', DAYS = 14;
 const json = (v: string) => JSON.parse(v);
 const marks = (a: unknown[]) => a.map(() => '?').join(',');
 
-export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }: { setupCode?: string; sap?: Sap; report?: (text: string) => Promise<void> } = {}) {
+function loadUser(db: Db, uid: string): User | null {
+  const u = db.get('SELECT u.*, r.permissions, r.is_owner FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.active=1', uid);
+  return u ? { id: u.id, name: u.name, login: u.login, permissions: json(u.permissions), shop_ids: json(u.shop_ids), is_owner: !!u.is_owner } : null;
+}
+export function sessionUser(db: Db, token: string | undefined): User | null {
+  const s = token && db.get('SELECT user_id FROM sessions WHERE token=? AND expires_at>?', hashToken(token), now());
+  return s ? loadUser(db, s.user_id) : null;
+}
+
+/** home keeps the accounts and sessions of owners, peers are the other divisions, and onUsers runs after an account has changed. */
+type Options = { setupCode?: string; sap?: Sap; report?: (text: string) => Promise<void>; division?: Division; home?: Db; peers?: Db[]; onUsers?: () => void };
+export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report, division = 'garmin', home = db, peers = [], onUsers }: Options = {}) {
   const app = new Hono<Env>();
   const body = async (c: Context): Promise<any> => { try { return (await c.req.json()) ?? {}; } catch { throw new AppError('Bad request'); } };
 
@@ -37,10 +49,6 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
   });
 
   /* ── Sign in ── */
-  const loadUser = (uid: string): User | null => {
-    const u = db.get('SELECT u.*, r.permissions, r.is_owner FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.active=1', uid);
-    return u ? { id: u.id, name: u.name, login: u.login, permissions: json(u.permissions), shop_ids: json(u.shop_ids), is_owner: !!u.is_owner } : null;
-  };
   const signIn = (c: Context, uid: string) => {
     const token = newToken();
     db.run('DELETE FROM sessions WHERE expires_at<?', now());
@@ -48,9 +56,11 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     setCookie(c, COOKIE, token, { httpOnly: true, sameSite: 'Strict', path: '/', maxAge: DAYS * 86_400, secure: new URL(c.req.url).protocol === 'https:' || c.req.header('x-forwarded-proto') === 'https' });
   };
   const fromCookie = (c: Context) => {
-    const token = getCookie(c, COOKIE);
-    const s = token && db.get('SELECT user_id FROM sessions WHERE token=? AND expires_at>?', hashToken(token), now());
-    return s ? loadUser(s.user_id) : null;
+    const token = getCookie(c, COOKIE), own = sessionUser(db, token);
+    if (own || home === db) return own;
+    // From the other division only an owner may come in.
+    const boss = sessionUser(home, token);
+    return boss?.is_owner ? loadUser(db, boss.id) : null;
   };
   const tries = new Map<string, { n: number; until: number }>();
 
@@ -117,7 +127,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     try { db.run('VACUUM INTO ?', file); } catch (e) { drop(); throw e; }
     db.audit(me(c).id, 'backup');
     const stream = createReadStream(file).on('close', drop);
-    return c.body(Readable.toWeb(stream) as ReadableStream, 200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file).size), 'Content-Disposition': `attachment; filename="emg-pos-${localDay()}.db"` });
+    return c.body(Readable.toWeb(stream) as ReadableStream, 200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file).size), 'Content-Disposition': `attachment; filename="${division}-${localDay()}.db"` });
   });
 
   /* ── Reference data every screen needs ── */
@@ -143,7 +153,7 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
   app.get('/api/boot', (c) => {
     const u = me(c), shops = myShops(u), s = marks(shops);
     return c.json({
-      user: u, company: db.setting('company'), receipt_footer: db.setting('receipt_footer'), vat: db.setting('vat'), sap: sap.on,
+      user: u, division, divisions: peers.length ? DIVISIONS.filter((d) => u.is_owner || d.id === division) : [], company: db.setting('company'), receipt_footer: db.setting('receipt_footer'), vat: db.setting('vat'), sap: sap.on,
       shops: db.all(`SELECT * FROM shops WHERE id IN(${s}) ORDER BY rowid`, ...shops),
       all_shops: db.all('SELECT id,name FROM shops ORDER BY rowid'),
       cashboxes: db.all(`SELECT b.*, h.id shift_id, h.opened_at FROM cashboxes b LEFT JOIN shifts h ON h.cashbox_id=b.id AND h.closed_at IS NULL WHERE b.shop_id IN(${s}) ORDER BY b.rowid`, ...shops),
@@ -454,7 +464,8 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     must(me(c), 'settings.manage');
     return c.json({
       company: db.setting('company'), receipt_footer: db.setting('receipt_footer'), vat: db.setting('vat'),
-      users: db.all('SELECT id,name,login,role_id,shop_ids,active FROM users ORDER BY rowid').map((u) => ({ ...u, shop_ids: json(u.shop_ids) })),
+      // An owner who stopped being one is still named in old records here, but is managed at home.
+      users: db.all(`SELECT u.id,u.name,u.login,u.role_id,u.shop_ids,u.active FROM users u JOIN roles r ON r.id=u.role_id ${home === db ? '' : 'WHERE r.is_owner=0 OR u.active=1'} ORDER BY u.rowid`).map((u) => ({ ...u, shop_ids: json(u.shop_ids), accounts: Object.fromEntries(db.all('SELECT payment_type_id, account FROM user_accounts WHERE user_id=?', u.id).map((a) => [a.payment_type_id, a.account])) })),
       roles: db.all('SELECT * FROM roles ORDER BY rowid').map((r) => ({ ...r, permissions: json(r.permissions) })),
       audit: db.all('SELECT a.*, u.name user FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 200'),
     });
@@ -483,16 +494,31 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report }
     const role = db.get('SELECT * FROM roles WHERE id=?', d.role_id ?? ''); if (!role) throw new AppError('Choose a role');
     const old = d.id ? db.get('SELECT u.*, r.is_owner FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?', d.id) : null;
     if ((role.is_owner || old?.is_owner) && !u.is_owner) throw new AppError('Only an owner can do this', 403);
-    if (db.get('SELECT 1 FROM users WHERE login=? AND id<>?', d.login.trim(), d.id ?? '')) throw new AppError('This login is taken', 409);
+    if (d.id && !old) throw new AppError('Not found', 404);
+    if (old?.is_owner && !role.is_owner && home !== db) throw new AppError('An owner works in both divisions. Change this role in Garmin.', 409);
+    // An owner's account is kept at home and copied from there, whichever division it is edited in.
+    const at = role.is_owner ? home : db, there = old && at.get('SELECT id FROM users WHERE id=?', old.id);
+    if ([db, ...peers].some((x) => x.get('SELECT 1 FROM users WHERE login=? AND id<>?', d.login.trim(), d.id ?? ''))) throw new AppError('This login is taken', 409);
     if ((!old || d.password) && String(d.password ?? '').length < 8) throw new AppError('The password needs at least 8 characters');
-    const row: Row = { name: d.name.trim(), login: d.login.trim(), role_id: role.id, shop_ids: JSON.stringify(d.shop_ids ?? []), active: d.active === false || d.active === 0 ? 0 : 1 };
+    const row: Row = { name: d.name.trim(), login: d.login.trim(), role_id: at === db ? role.id : at.get('SELECT id FROM roles WHERE is_owner=1')!.id, shop_ids: JSON.stringify(d.shop_ids ?? []), active: d.active === false || d.active === 0 ? 0 : 1 };
     if (d.password) row.pass = hashPassword(d.password);
-    db.tx(() => {
-      if (old) db.update('users', old.id, row); else db.insert('users', { id: id(), ...row, created_at: now() });
-      if (!db.get('SELECT 1 FROM users u JOIN roles r ON r.id=u.role_id WHERE r.is_owner=1 AND u.active=1')) throw new AppError('There must be at least one active owner', 409);
-      if (old && (d.password || !row.active)) db.run('DELETE FROM sessions WHERE user_id=?', old.id);
+    at.tx(() => {
+      const uid = old?.id ?? id();
+      if (there) at.update('users', there.id, row); else at.insert('users', { id: uid, pass: old?.pass, ...row, created_at: old?.created_at ?? now() });
+      if (!at.get('SELECT 1 FROM users u JOIN roles r ON r.id=u.role_id WHERE r.is_owner=1 AND u.active=1')) throw new AppError('There must be at least one active owner', 409);
+      if (old && (d.password || !row.active)) at.run('DELETE FROM sessions WHERE user_id=?', old.id);
+      if (at === db) {
+        for (const [type, v] of Object.entries(d.accounts ?? {})) {
+          if (!db.get('SELECT 1 FROM payment_types WHERE id=?', type)) throw new AppError('Choose a payment type');
+          const account = String(v ?? '').trim().slice(0, 50);
+          if (account) db.run('INSERT INTO user_accounts(user_id,payment_type_id,account) VALUES(?,?,?) ON CONFLICT DO UPDATE SET account=excluded.account', uid, type, account);
+          else db.run('DELETE FROM user_accounts WHERE user_id=? AND payment_type_id=?', uid, type);
+        }
+        if (!old && division === 'primus') core.sellerAccounts(db, uid);
+      }
       db.audit(u.id, 'user.save', row.login);
     });
+    onUsers?.();
     return c.json({ ok: true });
   });
 

@@ -16,7 +16,10 @@ export const sapConfig = (db: Db): SapConfig => ({ walkin: '', pricelist: 1, vat
 
 export type Login = { url: string; company: string; user: string; password: string };
 /** The connection data lives only in the server settings, so it is never in a backup or on a screen. */
-export const loginFromEnv = (e = process.env): Login | null => (e.SAP_URL && e.SAP_COMPANY && e.SAP_USER && e.SAP_PASSWORD ? { url: e.SAP_URL.replace(/\/+$/, ''), company: e.SAP_COMPANY, user: e.SAP_USER, password: e.SAP_PASSWORD } : null);
+export const loginFromEnv = (e = process.env, prefix = ''): Login | null => {
+  const [url, company, user, password] = ['URL', 'COMPANY', 'USER', 'PASSWORD'].map((k) => e[`${prefix}SAP_${k}`]);
+  return url && company && user && password ? { url: url.replace(/\/+$/, ''), company, user, password } : null;
+};
 
 /** SAP gave no usable answer. The work stays in the queue and is tried again. */
 export class SapAway extends Error {}
@@ -168,9 +171,9 @@ class Job {
     return out;
   }
   account(k: (typeof ACCOUNTS)[number]) { return code(this.cfg.accounts[k], 'account', ACCOUNT_NAMES[k]); }
-  /** Where money of this kind lies: every branch has its own cash accounts, cards share one. */
-  money(cashbox: string, type: string): { cash: boolean; account: string } {
-    const x = this.db.get(`SELECT p.name, p.is_cash, ${ACCOUNT_OF} account FROM payment_types p, cashboxes b WHERE p.id=? AND b.id=?`, type, cashbox)!;
+  /** Where money of this kind lies: a seller or a branch can have its own cash accounts, cards share one. */
+  money(cashbox: string, type: string, user: string): { cash: boolean; account: string } {
+    const x = this.db.get(`SELECT p.name, p.is_cash, ${ACCOUNT_OF} account FROM payment_types p, cashboxes b, (SELECT ? user_id) x WHERE p.id=? AND b.id=?`, user, type, cashbox)!;
     return { cash: !!x.is_cash, account: code(x.account, 'payment type', x.name) };
   }
   vat(rate: number | null) { return rate === null ? {} : { VatGroup: code(this.cfg.vat[String(rate)], 'VAT rate', `${rate}%`) }; }
@@ -199,14 +202,14 @@ class Job {
     const db = this.db, o = db.get('SELECT * FROM orders WHERE id=?', id)!, shop = this.shop(o.shop_id), date = localDay(Date.parse(o.at));
     const items = db.all('SELECT * FROM order_items WHERE order_id=? ORDER BY rowid', id), sum = (l: Row[]) => l.reduce((s, x) => s + x.total, 0);
     const sold = items.filter((i) => i.kind === 'sale'), back = items.filter((i) => i.kind === 'return'), soldSum = sum(sold), backSum = sum(back);
-    const pays = db.all("SELECT cashbox_id, payment_type_id, SUM(amount) amount FROM cash_ops WHERE ref_id=? AND kind IN('sale','return') GROUP BY payment_type_id ORDER BY rowid", id);
+    const pays = db.all("SELECT cashbox_id, payment_type_id, user_id, SUM(amount) amount FROM cash_ops WHERE ref_id=? AND kind IN('sale','return') GROUP BY payment_type_id ORDER BY rowid", id);
     const gift = db.get('SELECT COALESCE(SUM(amount),0) a FROM gift_uses WHERE order_id=?', id)!.a;
     const owes = (order: string | null) => !!order && !!db.get('SELECT 1 FROM debts WHERE order_id=?', order);
     // In an exchange the returned goods pay for part of the new ones. In SAP that part goes through the clearing account.
     const swap = Math.min(o.refunded, soldSum);
     type Settle = { key: string; amount: number; to: { cash: boolean; account: string } };
     const transfer = (key: string, amount: number, k: 'cashback' | 'gift' | 'clearing'): Settle[] => (amount > 0 ? [{ key, amount, to: { cash: false, account: this.account(k) } }] : []);
-    const money = (sign: 1 | -1): Settle[] => pays.filter((p) => p.amount * sign > 0).map((p, i) => ({ key: `P${i + 1}`, amount: p.amount * sign, to: this.money(p.cashbox_id, p.payment_type_id) }));
+    const money = (sign: 1 | -1): Settle[] => pays.filter((p) => p.amount * sign > 0).map((p, i) => ({ key: `P${i + 1}`, amount: p.amount * sign, to: this.money(p.cashbox_id, p.payment_type_id, p.user_id) }));
     const paid = [...transfer('PS', swap, 'clearing'), ...transfer('PC', o.cashback_used, 'cashback'), ...transfer('PG', gift, 'gift'), ...money(1)];
     const refunds = [...transfer('RS', swap, 'clearing'), ...transfer('RC', o.cashback_back, 'cashback'), ...money(-1).map((x) => ({ ...x, key: `R${x.key}` }))];
     const lines = (l: Row[]) => l.map((i) => ({ ItemCode: this.item(i.product_id), Quantity: i.qty, WarehouseCode: shop.whs, PriceAfterVAT: Math.round((i.total / i.qty) * 1e6) / 1e6, ...this.vat(i.vat_rate) }));
@@ -232,19 +235,19 @@ class Job {
     const x = this.db.get('SELECT * FROM cash_ops WHERE id=?', id)!, debt = this.db.get('SELECT * FROM debts WHERE id=?', x.ref_id)!;
     const before = this.db.get("SELECT * FROM sap_queue WHERE kind='sale' AND ref_id=?", debt.order_id);
     if (before && !['done', 'skipped'].includes(before.status)) throw new Later('The sale itself is not in SAP yet');
-    const entry = before && (JSON.parse(before.steps).INV as Step | undefined)?.entry, to = this.money(x.cashbox_id, x.payment_type_id);
+    const entry = before && (JSON.parse(before.steps).INV as Step | undefined)?.entry, to = this.money(x.cashbox_id, x.payment_type_id, x.user_id);
     await this.make('P1', PAY('IncomingPayments'), this.pay(await this.customer(debt.customer_id), 'rCustomer', localDay(Date.parse(x.at)), x.amount, to, entry ? { entry, kind: 'it_Invoice', apply: x.amount } : undefined));
   }
 
   async cash(id: string) {
-    const x = this.db.get('SELECT * FROM cash_ops WHERE id=?', id)!, date = localDay(Date.parse(x.at)), here = this.money(x.cashbox_id, x.payment_type_id), amount = Math.abs(x.amount);
+    const x = this.db.get('SELECT * FROM cash_ops WHERE id=?', id)!, date = localDay(Date.parse(x.at)), here = this.money(x.cashbox_id, x.payment_type_id, x.user_id), amount = Math.abs(x.amount);
     if (x.kind === 'supplier_pay') {
       const s = this.db.get('SELECT * FROM suppliers WHERE id=?', x.supplier_id)!;
       await this.make('P1', PAY('VendorPayments'), this.pay(code(s.sap_code, 'supplier', s.name), 'rSupplier', date, amount, here)); return;
     }
     let other = '';
     if (x.kind === 'income' || x.kind === 'expense') { const f = this.db.get('SELECT * FROM fin_categories WHERE id=?', x.category_id)!; other = code(f.sap_account, 'category', f.name); }
-    else if (x.kind === 'transfer_out') { const y = this.db.get("SELECT * FROM cash_ops WHERE kind='transfer_in' AND ref_id=?", x.ref_id)!; other = this.money(y.cashbox_id, y.payment_type_id).account; }
+    else if (x.kind === 'transfer_out') { const y = this.db.get("SELECT * FROM cash_ops WHERE kind='transfer_in' AND ref_id=?", x.ref_id)!; other = this.money(y.cashbox_id, y.payment_type_id, y.user_id).account; }
     else other = this.account(x.kind === 'collection' ? 'collection' : 'gift');
     // Moving cash between tills that share an account changes nothing in SAP.
     if (other === here.account) return;
@@ -252,7 +255,7 @@ class Job {
   }
 
   async shift(id: string) {
-    const s = this.db.get('SELECT * FROM shifts WHERE id=?', id)!, diff = s.counted - s.expected, cash = this.money(s.cashbox_id, this.db.get('SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1')!.id).account;
+    const s = this.db.get('SELECT * FROM shifts WHERE id=?', id)!, diff = s.counted - s.expected, cash = this.money(s.cashbox_id, this.db.get('SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1')!.id, s.closed_by).account;
     const date = localDay(Date.parse(s.closed_at)), other = this.account('shift');
     if (diff) await this.make('J1', JOURNAL, diff > 0 ? this.journal(date, diff, cash, other) : this.journal(date, -diff, other, cash));
   }

@@ -34,26 +34,60 @@ const vatIn = (sum: number, rate: number | null) => (rate ? Math.round((sum * ra
 /* ───────── First run ───────── */
 /** What this business sells. A new shop starts with these; they are edited in Products, Categories. */
 const CATEGORIES = ['Accessories', 'GPS', 'Smart watches', 'Стиральная машина', 'Сушильная машина', 'Гладильная машина', 'Финишное оборудование', 'Химикаты', 'Запасные части', 'Сервисные услуги'];
+/** Primus is the laundry equipment. */
+const LAUNDRY = CATEGORIES.slice(3);
+
+/** What every division starts with. Returns the owner role. */
+function start(db: Db, company: string, shop: string, categories: string[]): string {
+  const role = (name: string, permissions: string[], is_owner = 0) => { const r = id(); db.insert('roles', { id: r, name, permissions: JSON.stringify(permissions), is_owner }); return r; };
+  const owner = role('Owner', ALL_PERMISSIONS, 1);
+  // A manager does all but what is left to the owner: settings and employees, SAP, backups, signing the cash day, cancelling a sale.
+  role('Manager', ALL_PERMISSIONS.filter((p) => p !== 'settings.manage'));
+  role('Seller', ['sales.sell', 'sales.return', 'sales.history', 'products.view', 'customers.view', 'customers.edit']);
+  createShop(db, { name: shop });
+  companyPayments(db);
+  for (const [name, kind] of [['Other income', 'income'], ['Rent', 'expense'], ['Salaries', 'expense'], ['Utilities', 'expense'], ['Advertising', 'expense'], ['Other expense', 'expense']]) db.insert('fin_categories', { id: id(), name, kind });
+  db.insert('loyalty', { id: id(), name: 'Standard cashback', kind: 'cashback', tiers: JSON.stringify([{ from: 0, percent: 1 }]), is_default: 1 });
+  for (const name of categories) byName(db, 'categories', name);
+  db.setSetting('company', company);
+  db.setSetting('receipt_footer', '');
+  db.setSetting('three_roles', '1');
+  return owner;
+}
+/** Data from before the roles were owner, manager and seller. A storekeeper keeps their access until somebody gives them another role: warehouse work is the manager's, who may do much more. */
+export function threeRoles(db: Db) {
+  if (db.setting('three_roles') || !db.get('SELECT 1 FROM roles')) return;
+  db.tx(() => {
+    if (!db.get("SELECT 1 FROM roles WHERE name='Seller'")) db.run("UPDATE roles SET name='Seller' WHERE name='Cashier' AND is_owner=0");
+    db.run("DELETE FROM roles WHERE name='Storekeeper' AND id NOT IN(SELECT role_id FROM users)");
+    if (!db.get("SELECT 1 FROM roles WHERE name='Storekeeper'")) db.setSetting('three_roles', '1');
+  });
+}
+/** Copies the owners into another division, so records there can name them. They have no password there: they always sign in at home. */
+export function mirrorOwners(home: Db, db: Db) {
+  const role_id = db.get('SELECT id FROM roles WHERE is_owner=1')?.id;
+  if (!role_id) return;
+  db.tx(() => {
+    for (const u of home.all('SELECT u.id, u.name, u.login, u.active, u.created_at, r.is_owner FROM users u JOIN roles r ON r.id=u.role_id')) {
+      const row = { name: u.name, login: u.login, role_id, pass: ':', shop_ids: '[]', active: u.is_owner && u.active ? 1 : 0 };
+      if (db.get('SELECT 1 FROM users WHERE id=?', u.id)) { db.update('users', u.id, row); db.run('DELETE FROM sessions WHERE user_id=?', u.id); }
+      else if (u.is_owner) db.insert('users', { id: u.id, ...row, created_at: u.created_at });
+    }
+  });
+}
+/** Prepares the second division the first time, once there is an owner. */
+export function openDivision(db: Db, home: Db, name: string) {
+  if (!home.get('SELECT 1 FROM users')) return;
+  db.tx(() => { if (!db.get('SELECT 1 FROM roles')) start(db, name, name, LAUNDRY); mirrorOwners(home, db); primusAccounts(db); });
+}
 
 export function setup(db: Db, d: { company: string; shop: string; name: string; login: string; password: string }) {
   return db.tx(() => {
     if (db.get('SELECT 1 FROM users')) throw new AppError('Already set up', 409);
     need(d.company?.trim() && d.shop?.trim() && d.name?.trim() && d.login?.trim(), 'Fill in every field');
     need((d.password ?? '').length >= 8, 'The password needs at least 8 characters');
-    const role = (name: string, permissions: string[], is_owner = 0) => { const r = id(); db.insert('roles', { id: r, name, permissions: JSON.stringify(permissions), is_owner }); return r; };
-    const owner = role('Owner', ALL_PERMISSIONS, 1);
-    role('Manager', ALL_PERMISSIONS.filter((p) => p !== 'settings.manage'));
-    role('Cashier', ['sales.sell', 'sales.return', 'sales.history', 'products.view', 'customers.view', 'customers.edit']);
-    role('Storekeeper', ['products.view', 'stock.view', 'stock.import', 'stock.transfer', 'stock.writeoff', 'stock.count']);
-    const user = id();
-    db.insert('users', { id: user, name: d.name.trim(), login: d.login.trim(), pass: hashPassword(d.password), role_id: owner, created_at: now() });
-    createShop(db, { name: d.shop });
-    companyPayments(db);
-    for (const [name, kind] of [['Other income', 'income'], ['Rent', 'expense'], ['Salaries', 'expense'], ['Utilities', 'expense'], ['Advertising', 'expense'], ['Other expense', 'expense']]) db.insert('fin_categories', { id: id(), name, kind });
-    db.insert('loyalty', { id: id(), name: 'Standard cashback', kind: 'cashback', tiers: JSON.stringify([{ from: 0, percent: 1 }]), is_default: 1 });
-    for (const name of CATEGORIES) byName(db, 'categories', name);
-    db.setSetting('company', d.company.trim());
-    db.setSetting('receipt_footer', '');
+    const user = id(), role_id = start(db, d.company.trim(), d.shop, CATEGORIES);
+    db.insert('users', { id: user, name: d.name.trim(), login: d.login.trim(), pass: hashPassword(d.password), role_id, created_at: now() });
     return user;
   });
 }
@@ -493,11 +527,31 @@ export const PAYMENTS: [name: string, account?: string][] = [
 const BRANCHES: Record<string, Record<string, string>> = { Abay: { Cash: '50210', 'Cash 999': '50211' }, Minor: { Cash: '50220', 'Cash 999': '50221' } };
 /** Fills in what is missing and never replaces what was typed in Settings. */
 function branchAccounts(db: Db) {
+  if (db.setting('primus_accounts')) return; // Abay and Minor are Garmin's
   for (const [shop, list] of Object.entries(BRANCHES)) for (const [type, account] of Object.entries(list))
     db.run('INSERT OR IGNORE INTO shop_accounts(shop_id,payment_type_id,account) SELECT s.id, p.id, ? FROM shops s, payment_types p WHERE fold(trim(s.name))=fold(?) AND p.name=?', account, shop, type);
 }
-/** The SAP account of a payment, for a query with payment_types p and cashboxes b. The account of a till is for ordinary cash only. */
-export const ACCOUNT_OF = `COALESCE((SELECT account FROM shop_accounts WHERE shop_id=b.shop_id AND payment_type_id=p.id),
+/** Primus has its own accounts. Its cash lies with the seller who took it. */
+const PRIMUS: Record<string, string> = { Uzcard: '57101', Click: '57155', Payme: '57106', 'Bank transfer': '51110' };
+const SELLERS: [name: RegExp, accounts: Record<string, string>][] = [
+  [/g.?iyosiddin|[гғ]иёсиддин/i, { Cash: '50110', 'Cash 999': '50111' }], [/abdukarim|абдукарим/i, { Cash: '50120', 'Cash 999': '50121' }],
+];
+/** Gives a known Primus seller their cash accounts, unless others were typed or the accounts are somebody else's already. */
+export function sellerAccounts(db: Db, user: string) {
+  const u = db.get('SELECT u.name, r.is_owner FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?', user), known = u && !u.is_owner && SELLERS.find(([name]) => name.test(u.name));
+  if (known) for (const [type, account] of Object.entries(known[1])) if (!db.get('SELECT 1 FROM user_accounts WHERE account=?', account)) db.run('INSERT OR IGNORE INTO user_accounts(user_id,payment_type_id,account) SELECT ?, id, ? FROM payment_types WHERE name=?', user, account, type);
+}
+/** Once: puts the Primus accounts where Garmin's were filled in. What was typed in Settings stays. */
+function primusAccounts(db: Db) {
+  if (db.setting('primus_accounts')) return;
+  const garmin = Object.fromEntries(PAYMENTS);
+  for (const p of db.all('SELECT id, name, sap_account FROM payment_types')) if (!p.sap_account || p.sap_account === garmin[p.name]) db.update('payment_types', p.id, { sap_account: PRIMUS[p.name] ?? null });
+  for (const list of Object.values(BRANCHES)) for (const account of Object.values(list)) db.run('DELETE FROM shop_accounts WHERE account=?', account);
+  for (const u of db.all('SELECT id FROM users')) sellerAccounts(db, u.id);
+  db.setSetting('primus_accounts', '1');
+}
+/** The SAP account of a payment, for a query with cash_ops x (who took the money), payment_types p and cashboxes b. The account of a till is for ordinary cash only. */
+export const ACCOUNT_OF = `COALESCE((SELECT account FROM user_accounts WHERE user_id=x.user_id AND payment_type_id=p.id), (SELECT account FROM shop_accounts WHERE shop_id=b.shop_id AND payment_type_id=p.id),
   CASE WHEN COALESCE(b.sap_account,'')<>'' AND p.id=(SELECT id FROM payment_types WHERE is_cash=1 ORDER BY sort LIMIT 1) THEN b.sap_account ELSE p.sap_account END)`;
 /** Paid by bank transfer: accounting enters the whole receipt in SAP by hand. So are later returns of it, or the two would not fit together. For a query with orders o. */
 export const BY_HAND = `EXISTS(WITH RECURSIVE up(id) AS (SELECT o.id UNION SELECT y.parent_id FROM orders y JOIN up ON y.id=up.id WHERE y.parent_id IS NOT NULL)

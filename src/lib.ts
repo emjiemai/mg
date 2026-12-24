@@ -7,10 +7,17 @@ export class ApiError extends Error {
   /** No answer from the server at all. */
   get offline() { return this.status === 0; }
 }
-async function call(method: string, path: string, body?: unknown): Promise<any> {
+/* ── Garmin or Primus: chosen once for this tab, and sent with every request ── */
+let division = (typeof localStorage === 'undefined' ? null : localStorage.getItem('division')) ?? 'garmin';
+export const setDivision = (d: string) => { division = d; localStorage.setItem('division', d); };
+export const currentDivision = () => division;
+/** The address of a picture or file, which cannot send a header. */
+export const link = (path: string) => `/api${path}?division=${division}`;
+
+async function call(method: string, path: string, body?: unknown, at = division): Promise<any> {
   let r: Response;
   try {
-    r = await fetch(`/api${path}`, { method, headers: method === 'GET' ? {} : { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), signal: AbortSignal.timeout(path.startsWith('/sap/') ? 180_000 : 20_000) });
+    r = await fetch(`/api${path}`, { method, headers: { 'x-division': at, ...(method === 'GET' ? {} : { 'content-type': 'application/json' }) }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), signal: AbortSignal.timeout(path.startsWith('/sap/') ? 180_000 : 20_000) });
   } catch { throw new ApiError('No connection to the server', 0); }
   const data = await r.json().catch(() => null);
   // The session ended: the app shows the sign-in page. The open receipt and unsent sales stay on the device.
@@ -36,8 +43,9 @@ const drop = (k: string) => kv<void>('readwrite', (s) => s.delete(k));
 const allKeys = () => kv<string[]>('readonly', (s) => s.getAllKeys());
 
 /* ── Sales waiting to be sent. Each has its own key, so two tabs cannot overwrite each other. ── */
-export type Queued = { sale: Any; user_id: string; total: number; error?: string };
-export const enqueue = (q: Queued) => store(`sale:${q.sale.client_ref}`, q);
+export type Queued = { sale: Any; user_id: string; total: number; error?: string; division?: string };
+/** A sale goes to the division it was made in, even if the owner has switched since. Older ones are Garmin's. */
+export const enqueue = (q: Queued) => store(`sale:${q.sale.client_ref}`, { ...q, division: q.division ?? division });
 export async function queued(): Promise<Queued[]> {
   const keys = (await allKeys()).filter((k) => String(k).startsWith('sale:'));
   const list = (await Promise.all(keys.map((k) => load<Queued>(k)))).filter(Boolean) as Queued[];
@@ -51,8 +59,8 @@ export async function flush(userId: string): Promise<number> {
   try {
     for (const q of await queued()) {
       if (q.user_id !== userId) continue;
-      try { await post('/sales', q.sale); await drop(`sale:${q.sale.client_ref}`); n++; }
-      catch (e) { if (!(e instanceof ApiError) || e.offline || e.status === 401) break; await enqueue({ ...q, error: e.message }); }
+      try { await call('POST', '/sales', q.sale, q.division ?? 'garmin'); await drop(`sale:${q.sale.client_ref}`); n++; }
+      catch (e) { if (!(e instanceof ApiError) || e.offline || e.status === 401) break; await enqueue({ ...q, division: q.division ?? 'garmin', error: e.message }); }
     }
   } finally { sending = false; }
   return n;

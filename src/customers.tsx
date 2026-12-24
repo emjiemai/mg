@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FileText, FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import { t } from './i18n.ts';
-import { dateTime, day, del, localDay, num, post, qs, readDocument, type Any } from './lib.ts';
+import { link, dateTime, day, del, localDay, num, post, qs, readDocument, type Any } from './lib.ts';
 import { Badge, Check, Chips, Empty, Field, Loading, Modal, Money, Page, SearchBox, Select, Table, Tabs, Text, useAct, useApp, useLoad } from './ui.tsx';
 import { Dot } from './charts.tsx';
 import { ReceiptView } from './sales.tsx';
@@ -40,7 +40,7 @@ export function CustomerForm({ initial, onClose, onSaved, onFiles }: { onFiles?:
     <div className="row"><Field label={t('Date of birth')}><Text type="date" max={localDay()} value={d.birth_date} onChange={(birth_date) => set({ birth_date })} /></Field><Field label={t('Gender')}><Select value={d.gender} empty="—" options={[{ id: 'f', name: t('Female') }, { id: 'm', name: t('Male') }]} onChange={(gender) => set({ gender })} /></Field></div>
     <div className="field"><span>{t('Passport or ID copy')}</span>
       {count > 0 && <ul className="plain">
-        {files.map((x) => <li className="row" key={x.id}><FileText size={18} aria-hidden /><a className="grow" href={`/api/customer-files/${x.id}`} target="_blank" rel="noreferrer">{x.name}</a><button type="button" className="icon" aria-label={`${t('Delete the file')}: ${x.name}`} disabled={busy} onClick={() => { if (confirm(t('Delete the file?'))) void act(async () => { await del(`/customer-files/${x.id}`); setFiles((all) => all.filter((y) => y.id !== x.id)); onFiles?.(); }); }}><Trash2 size={18} /></button></li>)}
+        {files.map((x) => <li className="row" key={x.id}><FileText size={18} aria-hidden /><a className="grow" href={link(`/customer-files/${x.id}`)} target="_blank" rel="noreferrer">{x.name}</a><button type="button" className="icon" aria-label={`${t('Delete the file')}: ${x.name}`} disabled={busy} onClick={() => { if (confirm(t('Delete the file?'))) void act(async () => { await del(`/customer-files/${x.id}`); setFiles((all) => all.filter((y) => y.id !== x.id)); onFiles?.(); }); }}><Trash2 size={18} /></button></li>)}
         {fresh.map((x, i) => <li className="row" key={i}><FileText size={18} aria-hidden /><span className="grow">{x.name}</span><button type="button" className="icon" aria-label={`${t('Remove')}: ${x.name}`} onClick={() => setFresh(fresh.filter((y) => y !== x))}><Trash2 size={18} /></button></li>)}
       </ul>}
       {count < 5 && <label className="drop"><FileUp size={30} aria-hidden /><b>{t('Add a file')}</b><span>{t('Photo or PDF, up to 5 MB')}</span><input type="file" accept="image/*,application/pdf,.pdf" multiple disabled={busy} aria-label={t('Passport or ID copy')} onChange={(e) => { const el = e.target; void pick(el.files).then(() => { el.value = ''; }); }} /></label>}</div>
@@ -55,7 +55,7 @@ function Profile({ id, onClose }: { id: string; onClose: () => void }) {
   const debt = c.debts.reduce((s: number, d: Any) => s + d.left, 0), stat = (l: string, v: any) => <div><dt>{l}</dt><dd>{v}</dd></div>;
   return <Modal wide title={c.name} onClose={onClose} footer={can('customers.edit') && <button className="btn" onClick={() => setEdit(true)}><Pencil size={16} aria-hidden />{t('Edit')}</button>}>
     <p>{[c.phone, c.birth_date && `${t('Date of birth')} ${day(c.birth_date)}`, `${t('Card')} ${c.card_code}`].filter(Boolean).join(' · ')}</p>{c.tags.length > 0 && <p>{c.tags.map((x: string) => <span className="badge" key={x}>{x}</span>)}</p>}
-    {c.files.length > 0 && <p>{t('Passport or ID copy')}: {c.files.map((x: Any) => <a className="badge" key={x.id} href={`/api/customer-files/${x.id}`} target="_blank" rel="noreferrer">{x.name}</a>)}</p>}
+    {c.files.length > 0 && <p>{t('Passport or ID copy')}: {c.files.map((x: Any) => <a className="badge" key={x.id} href={link(`/customer-files/${x.id}`)} target="_blank" rel="noreferrer">{x.name}</a>)}</p>}
     <dl className="stats">{stat(t('Total spent'), num(c.spent))}{stat(t('Purchases'), num(c.stats.visits ?? 0))}{stat(t('Average receipt'), c.stats.visits ? num(Math.round(c.spent / c.stats.visits)) : '—')}{stat(t('Last visit'), day(c.stats.last))}{stat(t('Cashback'), num(c.cashback))}{stat(t('Debt'), num(debt))}{stat(c.loyalty.name || t('Loyalty programme'), `${c.loyalty.percent}%`)}</dl>
     {c.favourites.length > 0 && <p>{t('Buys most often')}: {c.favourites.map((f: Any) => f.name).join(', ')}</p>}
     <h3>{t('Purchases')}</h3><Table rows={c.orders} empty={t('No purchases yet')} onRow={can('sales.history') || can('sales.return') ? (o) => setReceipt(o.id) : undefined} cols={[{ key: 'number', label: '№', render: (o) => `#${o.number}` }, { key: 'at', label: t('Date'), render: (o) => dateTime(o.at) }, { key: 'type', label: t('Type'), render: (o) => <Badge s={o.type} /> }, { key: 'shop', label: t('Shop') }, { key: 'total', label: t('Total'), right: true, render: (o) => num(o.total) }]} />

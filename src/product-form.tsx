@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleCheck, Circle, ImageUp, Plus, Star, Trash2, X } from 'lucide-react';
 import './screens.css';
 import { t } from './i18n.ts';
-import { dateTime, del, num, post, readPhoto, uuid, type Any, type NewPhoto } from './lib.ts';
+import { link, dateTime, del, num, post, readPhoto, uuid, type Any, type NewPhoto } from './lib.ts';
 import { lotText, NumbersButton, type Lot } from './numbers.tsx';
 import { Check, Field, Loading, Modal, Money, Pager, ProductSearch, Qty, SearchBox, Select, Table, Text, outcome, useAct, useApp, useLoad, usePages, words } from './ui.tsx';
 
@@ -68,7 +68,7 @@ export function ProductForm({ initial, products, onClose, onSaved, onChanged }: 
   });
   const photos: { key: string; src: string; main: () => void; kill: () => void }[] = isNew
     ? fresh.map((p, i) => ({ key: String(i), src: `data:image/jpeg;base64,${p.thumb}`, main: () => setFresh([p, ...fresh.filter((x) => x !== p)]), kill: () => setFresh(fresh.filter((x) => x !== p)) }))
-    : (full.data?.photos ?? []).map((id: string) => ({ key: id, src: `/api/photos/${id}/thumb`, main: () => void act(async () => { await post(`/photos/${id}/main`); await full.reload(); await onChanged(); }), kill: () => void act(async () => { await del(`/photos/${id}`); await full.reload(); await onChanged(); }) }));
+    : (full.data?.photos ?? []).map((id: string) => ({ key: id, src: link(`/photos/${id}/thumb`), main: () => void act(async () => { await post(`/photos/${id}/main`); await full.reload(); await onChanged(); }), kill: () => void act(async () => { await del(`/photos/${id}`); await full.reload(); await onChanged(); }) }));
   const newSku = () => { let s = ''; do s = `A-${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`; while (products.some((p) => p.sku === s)); set({ sku: s }); };
   const sections: [string, string][] = [['main', 'Basics'], ...(goods ? [['series', 'Series'] as [string, string]] : []), ['prices', 'Prices'], ...(goods && (!isNew || stocks) ? [['stock', 'Stock'] as [string, string]] : []), ['traits', 'Characteristics']];
   // The side menu marks the section that has been scrolled up to the top.

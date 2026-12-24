@@ -11,6 +11,7 @@ It copies what BILLZ does, not its code, texts or images. [docs/billz-comparison
 - [Screens](#screens)
 - [Features](#features)
 - [Business rules](#business-rules)
+- [Garmin and Primus](#garmin-and-primus)
 - [Roles and permissions](#roles-and-permissions)
 - [Reports](#reports)
 - [Offline selling](#offline-selling)
@@ -46,7 +47,7 @@ npm start
 
 Open http://localhost:4173 and create the owner account: company, first shop, your name, login and a password of at least 8 characters.
 
-The first run creates one till (`Till 1`), five payment types (Cash, Uzcard, Humo, Click, Payme), income and expense categories, a 1% cashback programme and four roles.
+The first run creates one till (`Till 1`), five payment types (Cash, Uzcard, Humo, Click, Payme), income and expense categories, a 1% cashback programme and three roles: Owner, Manager and Seller. Primus is set up at the same time, see [Garmin and Primus](#garmin-and-primus).
 
 ### Sample data
 
@@ -54,16 +55,17 @@ The first run creates one till (`Till 1`), five payment types (Cash, Uzcard, Hum
 npm run demo
 ```
 
-This builds nothing, so run `npm run build` first. It writes `data/demo.db`, recreates it every time, never touches `data/shop.db`, and uses a pretend SAP. It has two shops, about 45 days of sales, 36 customers and debts. The password for every demo login is `demo-demo`:
+This builds nothing, so run `npm run build` first. It writes `data/demo.db` and `data/demo-primus.db`, recreates them every time, never touches `data/shop.db` or `data/primus.db`, and uses a pretend SAP. It has two shops, about 45 days of sales, 36 customers and debts. The password for every demo login is `demo-demo`:
 
 | Login | Role | Shops |
 |---|---|---|
-| `demo` | Owner: everything | All |
+| `demo` | Owner: everything, in Garmin and Primus | All |
 | `manager` | Manager: everything except Settings | All |
-| `aziza` | Cashier | Chilonzor |
-| `bekzod` | Cashier | Yunusobod |
-| `dilnoza` | Cashier | All |
-| `sklad` | Storekeeper: products and warehouse | All |
+| `aziza` | Seller | Chilonzor |
+| `bekzod` | Seller | Yunusobod |
+| `dilnoza` | Seller | All |
+| `pmanager` | Manager in Primus | All |
+| `pseller` | Seller in Primus | All |
 
 ## Screens
 
@@ -170,32 +172,48 @@ A promotion can be limited to dates, shops, products, categories or a promo code
 - A gift card counts as revenue when it is spent, not when it is sold.
 - Reports use Uzbekistan time (UTC+5).
 
+## Garmin and Primus
+
+The system holds two divisions. Each has its own database file, with its own shops, products, stock, customers, sales, reports, employees, payment types and settings, so nothing of one can appear in the other.
+
+- An owner sees both and switches at the top of the menu. The account is kept in the Garmin file and copied to Primus without its password.
+- A manager or seller works in the division they were added in. The server refuses the other one.
+- A login can be used only once in both divisions, and everyone signs in on the same page.
+- What was recorded before the split belongs to Garmin. Primus starts with one shop called Primus, no products and the laundry categories.
+- An offline sale is sent to the division it was made in.
+
+Requests name the division in the `X-Division` header or `?division=`. Without it, the server uses the person's own division, Garmin for an owner.
+
 ## Roles and permissions
 
-| Right | Meaning | Owner | Manager | Cashier | Storekeeper |
-|---|---|:-:|:-:|:-:|:-:|
-| `sales.sell` | Make sales | ✓ | ✓ | ✓ | |
-| `sales.return` | Returns and exchanges | ✓ | ✓ | ✓ | |
-| `sales.discount` | Give manual discounts | ✓ | ✓ | | |
-| `sales.debt` | Sell on credit | ✓ | ✓ | | |
-| `sales.history` | View all sales | ✓ | ✓ | ✓ | |
-| `products.view` | View catalog | ✓ | ✓ | ✓ | ✓ |
-| `products.edit` | Edit catalog | ✓ | ✓ | | |
-| `products.cost` | See supply prices | ✓ | ✓ | | |
-| `stock.view` | View warehouse documents | ✓ | ✓ | | ✓ |
-| `stock.import` | Imports and purchase orders | ✓ | ✓ | | ✓ |
-| `stock.transfer` | Transfers | ✓ | ✓ | | ✓ |
-| `stock.writeoff` | Write-offs | ✓ | ✓ | | ✓ |
-| `stock.count` | Stocktaking | ✓ | ✓ | | ✓ |
-| `stock.reprice` | Repricing | ✓ | ✓ | | |
-| `customers.view` | View customers | ✓ | ✓ | ✓ | |
-| `customers.edit` | Edit customers | ✓ | ✓ | ✓ | |
-| `debts.manage` | Manage customer debts | ✓ | ✓ | | |
-| `marketing.manage` | Promotions, loyalty and gift cards | ✓ | ✓ | | |
-| `finance.view` | View money operations | ✓ | ✓ | | |
-| `finance.edit` | Record money operations | ✓ | ✓ | | |
-| `reports.view` | Dashboard and reports | ✓ | ✓ | | |
-| `settings.manage` | Shops, employees and settings | ✓ | | | |
+| Right | Meaning | Owner | Manager | Seller |
+|---|---|:-:|:-:|:-:|
+| `sales.sell` | Make sales | ✓ | ✓ | ✓ |
+| `sales.return` | Returns and exchanges | ✓ | ✓ | ✓ |
+| `sales.discount` | Give manual discounts | ✓ | ✓ | |
+| `sales.debt` | Sell on credit | ✓ | ✓ | |
+| `sales.history` | View all sales | ✓ | ✓ | ✓ |
+| `products.view` | View catalog | ✓ | ✓ | ✓ |
+| `products.edit` | Edit catalog | ✓ | ✓ | |
+| `products.cost` | See supply prices | ✓ | ✓ | |
+| `stock.view` | View warehouse documents | ✓ | ✓ | |
+| `stock.import` | Imports and purchase orders | ✓ | ✓ | |
+| `stock.transfer` | Transfers | ✓ | ✓ | |
+| `stock.writeoff` | Write-offs | ✓ | ✓ | |
+| `stock.count` | Stocktaking | ✓ | ✓ | |
+| `stock.reprice` | Repricing | ✓ | ✓ | |
+| `customers.view` | View customers | ✓ | ✓ | ✓ |
+| `customers.edit` | Edit customers | ✓ | ✓ | ✓ |
+| `debts.manage` | Manage customer debts | ✓ | ✓ | |
+| `marketing.manage` | Promotions, loyalty and gift cards | ✓ | ✓ | |
+| `finance.view` | View money operations | ✓ | ✓ | |
+| `finance.edit` | Record money operations | ✓ | ✓ | |
+| `reports.view` | Dashboard and reports | ✓ | ✓ | |
+| `settings.manage` | Shops, employees and settings | ✓ | | |
+
+Only an owner can also sign the cash day, cancel a sale, see notifications and SAP, and download a backup.
+
+In older data Cashier becomes Seller when the server starts. Storekeeper is removed once no employee has it: give those people another role in Settings.
 
 Roles can be changed and added. An employee can be limited to some shops. The server checks every right, not only the screens.
 
@@ -230,14 +248,15 @@ All settings are environment variables. None is required on your own computer.
 |---|---|---|
 | `PORT` | `4173` | Port of the web server |
 | `HOST` | `127.0.0.1` (`0.0.0.0` on Render) | Who can connect |
-| `DB_FILE` | `data/shop.db` | The database file |
+| `DB_FILE` | `data/shop.db` | The Garmin database file. Primus is `primus.db` in the same folder |
 | `SETUP_CODE` | none | If set, needed to create the owner account |
 | `REPORT_BOT_TOKEN` | none | Telegram bot token for "Report to developer" messages |
 | `REPORT_CHAT_ID` | none | Telegram chat that receives them. Without both, reports are only saved |
 | `RENDER` | set by Render | Online mode: `DB_FILE` and `SETUP_CODE` become required |
 | `SAP_URL` | none | Service Layer address, such as `https://sap.example.com:50000` |
 | `SAP_COMPANY` | none | SAP company database |
-| `SAP_USER`, `SAP_PASSWORD` | none | SAP user for EMG pos |
+| `SAP_USER`, `SAP_PASSWORD` | none | SAP user for EMG pos. The four `SAP_*` settings are for Garmin |
+| `PRIMUS_SAP_URL`, `PRIMUS_SAP_COMPANY`, `PRIMUS_SAP_USER`, `PRIMUS_SAP_PASSWORD` | none | The same for Primus |
 
 ### Phones and other tills
 
@@ -324,6 +343,20 @@ EMG pos's own SAP sending books each payment to its account. For Admin Bot, ever
 
 A receipt paid by bank transfer, fully or in part, is not sent to SAP at all, and neither are its returns and debt repayments. In the sales API such receipts have `sap_by_hand: 1`; **Admin Bot has to skip them**.
 
+Primus has its own accounts:
+
+| Payment type | SAP account |
+|---|---|
+| Uzcard | 57101 |
+| Click | 57155 |
+| Payme | 57106 |
+| Bank transfer | 51110, kept for reference: like in Garmin, it is not sent |
+| Cash | Giyosiddin 50110, Abdukarim 50120 |
+| Cash 999 | Giyosiddin 50111, Abdukarim 50121 |
+| Others | not named yet |
+
+Primus cash goes to the account of the person who took the money. An employee added in Primus with one of these names gets the accounts by themselves; for anyone, they can be typed in Settings → Employees. If neither the person nor the shop has an account, the record waits on the SAP page.
+
 ### Open questions for accounting
 
 1. **Fiscal receipts:** EMG pos's receipts are not fiscal (no online cash register). Where is the fiscal receipt made? This is the biggest tax question.
@@ -336,7 +369,9 @@ A receipt paid by bank transfer, fully or in part, is not sent to SAP at all, an
 
 ## Your data
 
-On Render the data is on the disk at `/var/data/shop.db`. Render keeps a daily snapshot for 7 days. An owner can also download a full copy in Settings → Company; do this weekly and keep it elsewhere.
+Garmin and Primus are two files, and a backup needs both.
+
+On Render the data is on the disk at `/var/data/shop.db` and `/var/data/primus.db`. Render keeps a daily snapshot for 7 days. An owner can also download a copy in Settings → Company, once in Garmin and once in Primus; do this weekly and keep it elsewhere.
 
 On your own computer everything is in `data/shop.db`, and **there is no automatic backup.** Use the same button, or stop the server before copying the file (or copy `shop.db`, `shop.db-wal` and `shop.db-shm` together).
 
@@ -367,6 +402,7 @@ The `data/` folder and `.env` are ignored by git.
 ```
 server/
   index.ts          starts the server, the SAP worker and serves the interface
+  divisions.ts      decides whether Garmin or Primus answers
   app.ts            the API and permission checks
   core.ts           rules for sales, returns, stock, money and customers
   db.ts             tables, transactions, password and token hashing

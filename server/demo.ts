@@ -1,12 +1,13 @@
-// Fills data/demo.db with invented trading data. It never touches data/shop.db.
-// Demo sign-in, all with the password "demo-demo": demo (owner), manager, aziza / bekzod / dilnoza (cashiers), sklad (storekeeper).
+// Fills data/demo.db (Garmin) and data/demo-primus.db with invented trading data. It never touches data/shop.db or data/primus.db.
+// Demo sign-in, all with the password "demo-demo": demo (owner), manager, aziza / bekzod / dilnoza (sellers) in Garmin; pmanager and pseller in Primus.
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hashPassword, Db } from './db.ts';
 import * as c from './core.ts';
 
-const file = resolve(import.meta.dirname, '../data/demo.db');
-for (const x of ['', '-wal', '-shm']) rmSync(file + x, { force: true });
+// Another folder can be named, to have a second copy next to a demo that is running.
+const dir = resolve(import.meta.dirname, '..', process.argv[2] ?? 'data'), file = resolve(dir, 'demo.db'), file2 = resolve(dir, 'demo-primus.db');
+for (const f of [file, file2]) for (const x of ['', '-wal', '-shm']) rmSync(f + x, { force: true });
 const db = new Db(file);
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -18,7 +19,7 @@ const uid = c.setup(db, { company: 'GARMIN', shop: 'Chilonzor', name: 'Demo Owne
 const u: c.User = { id: uid, name: 'Demo Owner', login: 'demo', permissions: [], shop_ids: [], is_owner: true };
 c.createShop(db, { name: 'Yunusobod', address: 'Demo street 12' });
 const shops = db.all('SELECT * FROM shops ORDER BY rowid'), boxes = db.all('SELECT * FROM cashboxes ORDER BY rowid'), pays = db.all('SELECT * FROM payment_types ORDER BY sort');
-const cashier = db.get("SELECT id FROM roles WHERE name='Cashier'")!.id;
+const cashier = db.get("SELECT id FROM roles WHERE name='Seller'")!.id;
 ['Aziza', 'Bekzod', 'Dilnoza'].forEach((name, i) => db.insert('users', { id: `seller-${i}`, name, login: name.toLowerCase(), pass: 'disabled:', role_id: cashier, active: 0, created_at: new Date().toISOString() }));
 const sellers = ['seller-0', 'seller-1', 'seller-2'];
 
@@ -88,5 +89,16 @@ db.setSetting('sap_on', '1');
 const pass = hashPassword('demo-demo'), shopIds = db.all('SELECT id FROM shops ORDER BY rowid').map((s) => s.id), roleId = (name: string) => db.get('SELECT id FROM roles WHERE name=?', name)!.id;
 // Aziza works only in the first shop, Bekzod only in the second, Dilnoza in both.
 [[shopIds[0]], [shopIds[1]], []].forEach((shops, i) => db.update('users', `seller-${i}`, { pass, active: 1, shop_ids: JSON.stringify(shops) }));
-for (const [name, login, role] of [['Demo Manager', 'manager', 'Manager'], ['Demo Storekeeper', 'sklad', 'Storekeeper']] as const) db.insert('users', { id: login, name, login, pass, role_id: roleId(role), created_at: new Date().toISOString() });
-console.log(`Demo data ready: ${n} receipts. Logins: demo, manager, aziza, bekzod, dilnoza, sklad. Password for all: demo-demo`);
+db.insert('users', { id: 'manager', name: 'Demo Manager', login: 'manager', pass, role_id: roleId('Manager'), created_at: new Date().toISOString() });
+
+// Primus: its own shop, goods and people. The owner is the same.
+const db2 = new Db(file2);
+c.openDivision(db2, db, 'Primus');
+const shop2 = db2.get('SELECT id FROM shops')!.id, box2 = db2.get('SELECT id FROM cashboxes')!.id, card2 = db2.get("SELECT id FROM payment_types WHERE name='Uzcard'")!.id;
+const machines = ([['Washing machine FX80', 'Стиральная машина', 68_000_000, 51_000_000], ['Tumble dryer T11', 'Сушильная машина', 42_000_000, 31_000_000], ['Ironer I33', 'Гладильная машина', 96_000_000, 74_000_000], ['Detergent, 20 l', 'Химикаты', 890_000, 560_000]] as const)
+  .map(([name, cat, retail, supply]) => ({ product_id: c.saveProduct(db2, u, { name, category_id: c.byName(db2, 'categories', cat), retail, supply, min_stock: 2 }), retail, supply, qty: 12 }));
+c.advanceDocument(db2, u, c.saveDocument(db2, u, { type: 'import', shop_id: shop2, supplier_id: c.byName(db2, 'suppliers', 'Primus Laundry'), items: machines }), 'finish');
+for (const [name, login, role] of [['Primus Manager', 'pmanager', 'Manager'], ['Primus Seller', 'pseller', 'Seller'], ['Giyosiddin', 'giyosiddin', 'Seller'], ['Abdukarim', 'abdukarim', 'Seller']] as const) db2.insert('users', { id: login, name, login, pass, role_id: db2.get('SELECT id FROM roles WHERE name=?', role)!.id, created_at: new Date().toISOString() });
+for (const id of ['giyosiddin', 'abdukarim']) c.sellerAccounts(db2, id);
+machines.forEach((m, i) => { c.createSale(db2, u, { client_ref: `primus-${i}`, cashbox_id: box2, customer_id: null, lines: [{ product_id: m.product_id, qty: 1, seller_id: 'pseller' }], payments: [{ payment_type_id: card2, amount: m.retail }] }); });
+console.log(`Demo data ready: ${n} receipts. Logins: demo, manager, aziza, bekzod, dilnoza, pmanager, pseller. Password for all: demo-demo`);

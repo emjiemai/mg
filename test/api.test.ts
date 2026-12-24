@@ -52,7 +52,7 @@ test('a cashier cannot see costs, reports, settings or other shops', async () =>
   const b = (await owner('POST', '/api/shops', { name: 'B' })).data.id;
   const s = (await owner('GET', '/api/settings')).data, boot = (await owner('GET', '/api/boot')).data, a = boot.shops[0].id;
   await owner('POST', '/api/products', { name: 'Cup', retail: 1000, supply: 400 });
-  const role = s.roles.find((r: any) => r.name === 'Cashier').id;
+  const role = s.roles.find((r: any) => r.name === 'Seller').id;
   assert.equal((await owner('POST', '/api/users', { name: 'C', login: 'cash', password: 'test-password', role_id: role, shop_ids: [a] })).status, 200);
   assert.equal((await cashier('POST', '/api/login', { login: 'cash', password: 'nope' })).status, 401);
   assert.equal((await cashier('POST', '/api/login', { login: 'CASH', password: 'test-password' })).status, 200);
@@ -75,10 +75,10 @@ test('an employee changes their own password; other devices are signed out', asy
   const db = new Db(':memory:'), app = createApp(db), one = client(app), two = client(app), boss = client(app);
   await boss('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
   assert.equal((await one('GET', '/api/account')).status, 401);
-  const role = (await boss('GET', '/api/settings')).data.roles.find((r: any) => r.name === 'Cashier').id;
+  const role = (await boss('GET', '/api/settings')).data.roles.find((r: any) => r.name === 'Seller').id;
   await boss('POST', '/api/users', { name: 'C', login: 'cash', password: 'test-password', role_id: role });
   for (const x of [one, two]) await x('POST', '/api/login', { login: 'cash', password: 'test-password' });
-  const a = (await one('GET', '/api/account')).data; assert.deepEqual([a.name, a.role, a.shops, a.others], ['C', 'Cashier', null, 1]);
+  const a = (await one('GET', '/api/account')).data; assert.deepEqual([a.name, a.role, a.shops, a.others], ['C', 'Seller', null, 1]);
   assert.equal((await one('POST', '/api/account/password', { current: 'nope', password: 'another-password' })).status, 400);
   assert.equal((await one('POST', '/api/account/password', { current: 'test-password', password: 'short' })).status, 400);
   assert.equal((await two('GET', '/api/account')).status, 200);
@@ -168,7 +168,7 @@ test('owners are told about transfers by others; nobody else sees the notices', 
   await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
   await owner('POST', '/api/shops', { name: 'B' });
   const boot = (await owner('GET', '/api/boot')).data, [a, b] = boot.all_shops.map((s: any) => s.id);
-  const role_id = boot.roles?.find((r: any) => r.name === 'Storekeeper')?.id ?? db.get("SELECT id FROM roles WHERE name='Storekeeper'")!.id;
+  const role_id = boot.roles?.find((r: any) => r.name === 'Manager')?.id ?? db.get("SELECT id FROM roles WHERE name='Manager'")!.id;
   await owner('POST', '/api/users', { name: 'K', login: 'keeper', password: 'test-password', role_id, shop_ids: [] });
   await keeper('POST', '/api/login', { login: 'keeper', password: 'test-password' });
   const product_id = (await owner('POST', '/api/products', { name: 'Cup', retail: 10 })).data.id;
@@ -232,7 +232,7 @@ test('a cash day is opened and closed by a seller and signed for good by the own
   const db = new Db(':memory:'), app = createApp(db), owner = client(app), seller = client(app);
   await owner('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });
   const boot = (await owner('GET', '/api/boot')).data, shop_id = boot.all_shops[0].id;
-  const role_id = db.get("SELECT id FROM roles WHERE name='Cashier'")!.id;
+  const role_id = db.get("SELECT id FROM roles WHERE name='Seller'")!.id;
   await owner('POST', '/api/users', { name: 'S', login: 'seller', password: 'test-password', role_id, shop_ids: [] });
   await seller('POST', '/api/login', { login: 'seller', password: 'test-password' });
   const day = (await seller('POST', '/api/cash-days', { shop_id, opening: 1000 })).data.id;
