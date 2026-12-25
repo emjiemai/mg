@@ -81,6 +81,37 @@ test('an owner has one account, whichever division it is changed in', async () =
   assert.equal((await owner('GET', '/api/boot')).status, 401);
 });
 
+test('an account can be switched off, and deleted only while no record names it', async () => {
+  const { garmin, primus, owner, hire } = await company(), uid = (db: Db, login: string) => db.get('SELECT id FROM users WHERE login=?', login)?.id;
+  const boss = uid(garmin, 'owner'), role = (db: Db, name: string) => db.get('SELECT id FROM roles WHERE name=?', name)!.id;
+  // Switched off: signed out at once, and back again later.
+  const a = await hire('garmin', 'Seller', 'anna'); await a.signIn();
+  const row = { id: uid(garmin, 'anna'), name: 'anna', login: 'anna', role_id: role(garmin, 'Seller'), shop_ids: [] };
+  assert.equal((await owner('POST', '/api/users', { ...row, active: 0 })).status, 200);
+  assert.equal((await a.c('GET', '/api/boot')).status, 401); assert.equal((await a.signIn()).status, 401);
+  assert.equal((await owner('POST', '/api/users', { ...row, active: 1 })).status, 200); assert.equal((await a.signIn()).status, 200);
+  // Signing in is not work, so she can still be deleted, and the login is free again.
+  assert.equal((await owner('DELETE', `/api/users/${row.id}`, {})).status, 200);
+  assert.equal((await a.c('GET', '/api/boot')).status, 401); assert.equal(uid(garmin, 'anna'), undefined);
+  assert.equal((await hire('primus', 'Seller', 'anna')).r.status, 200);
+  assert.equal((await owner('DELETE', `/api/users/${uid(primus, 'anna')}`, {}, 'primus')).status, 200);
+  // Someone named in a record stays.
+  const b = await hire('garmin', 'Seller', 'bob'); await b.signIn();
+  garmin.insert('customers', { id: 'c1', name: 'C', created_at: now() }); garmin.insert('customer_notes', { id: 'n1', customer_id: 'c1', text: 'x', user_id: uid(garmin, 'bob'), at: now() });
+  assert.equal((await owner('DELETE', `/api/users/${uid(garmin, 'bob')}`, {})).status, 409); assert.ok(uid(garmin, 'bob'));
+  // Not oneself, and not by a manager.
+  assert.equal((await owner('DELETE', `/api/users/${boss}`, {})).status, 409);
+  const m = await hire('garmin', 'Manager', 'mia'); await m.signIn();
+  assert.equal((await m.c('DELETE', `/api/users/${uid(garmin, 'bob')}`, {})).status, 403);
+  // An owner goes from both divisions, unless either of them has their records.
+  await hire('garmin', 'Owner', 'second'); assert.ok(uid(primus, 'second'));
+  primus.audit(uid(garmin, 'second'), 'user.save');
+  assert.equal((await owner('DELETE', `/api/users/${uid(garmin, 'second')}`, {})).status, 409);
+  await hire('garmin', 'Owner', 'third');
+  assert.equal((await owner('DELETE', `/api/users/${uid(garmin, 'third')}`, {})).status, 200);
+  assert.equal(uid(garmin, 'third'), undefined); assert.equal(uid(primus, 'third'), undefined);
+});
+
 test('data from before the split stays in Garmin, and old roles are tidied without giving anyone more', async () => {
   const garmin = new Db(':memory:'), old = client(createApp(garmin));
   await old('POST', '/api/setup', { company: 'G', shop: 'G', name: 'O', login: 'owner', password: PASS });

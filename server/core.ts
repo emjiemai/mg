@@ -63,6 +63,13 @@ export function threeRoles(db: Db) {
     if (!db.get("SELECT 1 FROM roles WHERE name='Storekeeper'")) db.setSetting('three_roles', '1');
   });
 }
+/** Whether any record names this employee. Signing in and changing a password are not work. The columns are read from the database, so a table added later counts too. */
+export function hasWorked(db: Db, user: string): boolean {
+  if (db.get("SELECT 1 FROM audit WHERE user_id=? AND action NOT IN('login','password.change') LIMIT 1", user)) return true;
+  const own = ['users', 'audit', 'sessions', 'user_accounts', 'notice_reads'];
+  return db.all("SELECT m.name tb, c.name col FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type='table' AND (c.name IN('user_id','cashier_id','seller_id') OR c.name LIKE '%\\_by' ESCAPE '\\')")
+    .some(({ tb, col }) => !own.includes(tb) && !!db.get(`SELECT 1 FROM ${tb} WHERE ${col}=? LIMIT 1`, user));
+}
 /** Copies the owners into another division, so records there can name them. They have no password there: they always sign in at home. */
 export function mirrorOwners(home: Db, db: Db) {
   const role_id = db.get('SELECT id FROM roles WHERE is_owner=1')?.id;

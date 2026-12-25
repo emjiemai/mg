@@ -385,6 +385,7 @@ The `data/` folder and `.env` are ignored by git.
 - Changing requests must be JSON and come from the same origin.
 - Frames are blocked, and HTTPS is enforced (HSTS) online.
 - Changing an employee's password or switching them off ends their sessions.
+- An employee can be deleted only if no record names them. Anyone who has worked is switched off instead, so old records keep their name.
 - SAP login details live only in server settings, never in a backup or on a screen.
 - Online, the setup code stops a stranger from creating the owner account.
 
@@ -474,7 +475,7 @@ Used by the interface. It is not a public API and may change. Bodies and answers
 | Debts | `GET /api/debts`, `/api/debts/repayments` · `POST /api/debts/repay` |
 | Marketing | `GET`, `POST /api/promos` · `POST /api/loyalty` · `GET`, `POST /api/gift-cards` · `GET /api/gift-cards/:code` · `POST /api/gift-cards/sell` |
 | Reports | `GET /api/dashboard`, `/api/reports/:name` |
-| Settings | `GET`, `POST /api/settings` · `POST /api/shops`, `/api/roles`, `/api/users` |
+| Settings | `GET`, `POST /api/settings` · `POST /api/shops`, `/api/roles`, `/api/users` · `DELETE /api/users/:id` |
 | SAP | `GET /api/sap`, `/api/sap/codes` · `POST /api/sap/codes`, `/config`, `/send`, `/skip`, `/check`, `/pull`, `/numbers`, `/compare` |
 
 ## Development

@@ -521,6 +521,23 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report, 
     onUsers?.();
     return c.json({ ok: true });
   });
+  // Only an account that was never used for work. Otherwise old records would lose the name of who made them.
+  app.delete('/api/users/:id', (c) => {
+    const u = me(c); must(u, 'settings.manage'); const x = c.req.param('id');
+    const old = db.get('SELECT u.name, u.login, r.is_owner FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?', x);
+    if (!old) throw new AppError('Not found', 404);
+    if (old.is_owner && !u.is_owner) throw new AppError('Only an owner can do this', 403);
+    if (x === u.id) throw new AppError('You cannot delete your own account', 409);
+    // An owner, or someone who was one, is written in both divisions.
+    const all = [db, ...peers];
+    if (all.some((at) => core.hasWorked(at, x))) throw new AppError('This employee has records in the system and cannot be deleted. Switch the account off instead.', 409);
+    for (const at of all) at.tx(() => {
+      for (const table of ['sessions', 'notice_reads']) at.run(`DELETE FROM ${table} WHERE user_id=?`, x);
+      at.run('DELETE FROM users WHERE id=?', x);
+    });
+    db.audit(u.id, 'user.delete', `${old.name} (${old.login})`);
+    return c.json({ ok: true });
+  });
 
   /* ── SAP ── */
   const CODES: Record<string, string[]> = { products: ['sap_code'], shops: ['sap_code', 'sap_customer'], cashboxes: ['sap_account'], payment_types: ['sap_account'], suppliers: ['sap_code'], fin_categories: ['sap_account'] };

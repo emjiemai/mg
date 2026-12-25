@@ -733,6 +733,11 @@ Stock differences|Разницы по складу|Ombor farqlari
 Write-offs, stocktaking and imports without a supplier|Списания, инвентаризация и поступления без поставщика|Hisobdan chiqarish, inventarizatsiya va yetkazib beruvchisiz kirim
 Switch off|Выключить|O‘chirish
 Switch on|Включить|Yoqish
+Employee deleted|Сотрудник удалён|Xodim o‘chirildi
+You cannot delete your own account|Нельзя удалить свою учётную запись|O‘z hisobingizni o‘chira olmaysiz
+This employee has records in the system and cannot be deleted. Switch the account off instead.|У сотрудника есть записи в системе, удалить его нельзя. Вместо этого выключите учётную запись.|Bu xodimning tizimda yozuvlari bor, uni o‘chirib bo‘lmaydi. Buning o‘rniga hisobni faolsizlantiring.
+This employee will be signed out and cannot sign in until switched on again. Their records stay.|Сотрудник выйдет из системы и не сможет войти, пока вы не включите его снова. Его записи останутся.|Xodim tizimdan chiqariladi va qayta yoqilmaguncha kira olmaydi. Uning yozuvlari saqlanadi.
+Delete this account for good? This cannot be undone.|Удалить учётную запись навсегда? Отменить это нельзя.|Hisob butunlay o‘chirilsinmi? Buni qaytarib bo‘lmaydi.
 This is a pretend SAP for practice. Nothing goes to a real company.|Это учебный SAP. В настоящую компанию ничего не отправляется.|Bu mashq uchun SAP. Haqiqiy kompaniyaga hech narsa yuborilmaydi.
 SAP is not connected yet. Add SAP_URL, SAP_COMPANY, SAP_USER and SAP_PASSWORD to the server settings and restart it.|SAP ещё не подключён. Добавьте SAP_URL, SAP_COMPANY, SAP_USER и SAP_PASSWORD в настройки сервера и перезапустите его.|SAP hali ulanmagan. Server sozlamalariga SAP_URL, SAP_COMPANY, SAP_USER va SAP_PASSWORD qo‘shing va uni qayta ishga tushiring.
 Sending is switched off. Fill in the codes first, then switch it on. Only records made after that go to SAP.|Отправка выключена. Сначала заполните коды, затем включите её. В SAP попадут только записи, сделанные после этого.|Yuborish o‘chirilgan. Avval kodlarni to‘ldiring, keyin yoqing. SAPga faqat shundan keyingi yozuvlar boradi.
