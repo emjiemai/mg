@@ -2,7 +2,7 @@ import '@fontsource-variable/manrope';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Bell, Boxes, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, History, House, LayoutGrid, LogOut, MessageSquareWarning, ScanBarcode, Settings2, ShoppingCart, UserRound, Users, Wallet } from 'lucide-react';
+import { Bell, Boxes, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, History, House, LayoutGrid, LogOut, ScanBarcode, Settings2, ShoppingCart, UserRound, Users, Wallet } from 'lucide-react';
 import { lang, LANGS, setLang, t } from './i18n.ts';
 import { ApiError, currentDivision, flush, get, load, setDivision, post, queued, store, type Any, type Queued } from './lib.ts';
 import { Ctx, Field, Loading, Modal, Page, Select, Text, type App } from './ui.tsx';
@@ -20,7 +20,6 @@ import { SapPage } from './sap.tsx';
 import { CashDesk } from './kassa.tsx';
 import { Account } from './account.tsx';
 import { Settings } from './settings.tsx';
-import { ReportProblem } from './problem.tsx';
 
 type Sub = { path: string; label: string; any: string[]; view: (id?: string) => React.ReactNode };
 type Group = { path: string; label: string; icon: any; subs: Sub[] };
@@ -70,7 +69,7 @@ function Auth({ ready, code, onDone }: { ready: boolean; code?: boolean; onDone:
 
 function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload: () => Promise<void>; online: boolean; setOnline: (v: boolean) => void; signOut: () => Promise<void> }) {
   const [path, setPath] = useState(location.hash.slice(2)), [shop, setShopRaw] = useState(() => { const s = localStorage.getItem('shop'); return boot.shops.some((x: Any) => x.id === s) ? s! : boot.shops[0]?.id; });
-  const [toasts, setToasts] = useState<{ id: number; m: string; bad?: boolean }[]>([]), [more, setMore] = useState(false), [waiting, setWaiting] = useState<Queued[]>([]), [mini, setMini] = useState(() => localStorage.getItem('mini') === '1'), [top, setTop] = useState(false), [showWaiting, setShowWaiting] = useState(false), [problem, setProblem] = useState(false), n = useRef(0);
+  const [toasts, setToasts] = useState<{ id: number; m: string; bad?: boolean }[]>([]), [more, setMore] = useState(false), [waiting, setWaiting] = useState<Queued[]>([]), [mini, setMini] = useState(() => localStorage.getItem('mini') === '1'), [top, setTop] = useState(false), [showWaiting, setShowWaiting] = useState(false), n = useRef(0);
   const can = useCallback((p: string) => boot.user.is_owner || boot.user.permissions.includes(p), [boot]);
   // An open form is drawn above the whole page. Showing the messages again puts them above the form.
   const toastBox = useRef<HTMLDivElement>(null);
@@ -127,7 +126,7 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
   // An owner switches here; everyone else only sees where they work. The page starts again, so nothing of the other division stays on it.
   const divs: { id: string; name: string }[] = boot.divisions ?? [], swap = (d: string) => { if (d !== boot.division) { setDivision(d); location.reload(); } };
   const divPick = divs.length > 1 ? <Select className="shop division" aria-label={t('Division')} value={boot.division} options={divs} onChange={swap} /> : divs[0] ? <p className="division-name">{divs[0].name}</p> : null;
-  const account = <><div className="who"><b>{boot.user.name}</b><small>{boot.company}</small></div><LangPick /><a className="btn ghost" href="#/account" aria-current={own ? 'page' : undefined}><UserRound size={18} aria-hidden />{t('My account')}</a><button className="btn ghost" onClick={() => { setMore(false); setProblem(true); }}><MessageSquareWarning size={18} aria-hidden />{t('Report to developer')}</button><button className="btn ghost" onClick={leave}><LogOut size={18} aria-hidden />{t('Sign out')}</button></>;
+  const account = <><div className="who"><b>{boot.user.name}</b><small>{boot.company}</small></div><LangPick /><a className="btn ghost" href="#/account" aria-current={own ? 'page' : undefined}><UserRound size={18} aria-hidden />{t('My account')}</a><button className="btn ghost" onClick={leave}><LogOut size={18} aria-hidden />{t('Sign out')}</button></>;
   const initials = boot.user.name.split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
   const fold = () => { localStorage.setItem('mini', mini ? '' : '1'); setMini(!mini); };
   return (
@@ -145,7 +144,6 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
             <LangPick />
             <div className="me-row"><a className="me" href="#/account" title={t('My account')} aria-current={own ? 'page' : undefined}><span className="avatar">{initials}</span><span><b>{boot.user.name}</b><small>{boot.company}</small></span></a>
               <button className="icon" onClick={leave} aria-label={t('Sign out')} title={t('Sign out')}><LogOut size={18} aria-hidden /></button></div>
-            <button className="side-bar" onClick={() => setProblem(true)} title={t('Report to developer')}><MessageSquareWarning size={18} aria-hidden /><span>{t('Report to developer')}</span></button>
           </div>
         </aside>
         <main>
@@ -155,7 +153,6 @@ function Shell({ boot, reload, online, setOnline, signOut }: { boot: Any; reload
         <nav className="bottom" aria-label={t('Main menu')}>{everyday.map(([p, label, Icon]) => <a key={p} href={`#/${p}`} aria-current={page?.path === p ? 'page' : undefined}><Icon size={20} aria-hidden /><span>{t(label)}</span></a>)}<button onClick={() => setMore(true)}><LayoutGrid size={20} aria-hidden /><span>{t('Menu')}</span>{bell('notifications')}</button></nav>
       </div>
       {more && <Modal title={t('Menu')} onClose={() => setMore(false)}>{divs.length > 1 ? <Field label={t('Division')}>{divPick}</Field> : divPick}{boot.shops.length > 1 && <Field label={t('Shop')}><Select value={shop} options={boot.shops} onChange={app.setShop} /></Field>}<div onClick={(e) => { if ((e.target as Element).closest('a')) setMore(false); }}>{groups.map((g) => <nav key={g.path} className="more-list"><h3>{t(g.label)}</h3>{g.subs.map(tab)}</nav>)}<div className="account">{account}</div></div></Modal>}
-      {problem && <ReportProblem onClose={() => setProblem(false)} />}
       {showWaiting && <Modal title={t('Sales waiting to be sent')} onClose={() => setShowWaiting(false)}>
         <p>{t('They are saved on this device and are sent automatically when the connection returns.')}</p>
         <ul className="plain">{waiting.map((q) => <li key={q.sale.client_ref}><b>{q.total.toLocaleString('ru-RU')}</b> <small>{new Date(q.sale.offline.at).toLocaleString('ru-RU')}</small>{q.error && <p className="error">{t(q.error)}</p>}{q.user_id !== boot.user.id && <p className="error">{t('Made by another employee, who must sign in to send it.')}</p>}</li>)}</ul></Modal>}

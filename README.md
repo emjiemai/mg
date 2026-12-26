@@ -250,8 +250,6 @@ All settings are environment variables. None is required on your own computer.
 | `HOST` | `127.0.0.1` (`0.0.0.0` on Render) | Who can connect |
 | `DB_FILE` | `data/shop.db` | The Garmin database file. Primus is `primus.db` in the same folder |
 | `SETUP_CODE` | none | If set, needed to create the owner account |
-| `REPORT_BOT_TOKEN` | none | Telegram bot token for "Report to developer" messages |
-| `REPORT_CHAT_ID` | none | Telegram chat that receives them. Without both, reports are only saved |
 | `RENDER` | set by Render | Online mode: `DB_FILE` and `SETUP_CODE` become required |
 | `SAP_URL` | none | Service Layer address, such as `https://sap.example.com:50000` |
 | `SAP_COMPANY` | none | SAP company database |

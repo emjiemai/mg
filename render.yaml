@@ -16,11 +16,6 @@ services:
       # Needed once, to create the owner account.
       - key: SETUP_CODE
         generateValue: true
-      # Optional: where "Report to developer" messages go. Typed in the Render dashboard, never stored here.
-      - key: REPORT_BOT_TOKEN
-        sync: false
-      - key: REPORT_CHAT_ID
-        sync: false
     disk:
       name: shop-data
       mountPath: /var/data

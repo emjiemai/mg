@@ -29,14 +29,8 @@ const db = new Db(file), primus = new Db(file2), login = loginFromEnv(), login2 
 for (const d of [db, primus]) { if (d.get('SELECT 1 FROM payment_types')) companyPayments(d); threeRoles(d); }
 // The demo talks to a pretend SAP, so nothing from it can reach a real one.
 const sap = demo ? new Sap(db, new SapClient({ url: 'http://practice.invalid', company: 'DEMO', user: 'demo', password: 'demo' }, practiceSap(practiceItems(db), null, practiceNumbers(practiceItems(db))).http), true) : new Sap(db, login && new SapClient(login));
-// Reports from the "Report to developer" button go to a Telegram chat, when one is set up.
-const { REPORT_BOT_TOKEN: bot, REPORT_CHAT_ID: chat } = process.env;
-const report = bot && chat ? async (text: string) => {
-  const r = await fetch(`https://api.telegram.org/bot${bot}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text }), signal: AbortSignal.timeout(8000) });
-  if (!r.ok) throw new Error(`Telegram answered ${r.status}`);
-} : undefined;
 const sap2 = new Sap(primus, demo || !login2 ? null : new SapClient(login2));
-const app = createDivisions({ garmin: db, primus }, { setupCode: process.env.SETUP_CODE, saps: { garmin: sap, primus: sap2 }, report });
+const app = createDivisions({ garmin: db, primus }, { setupCode: process.env.SETUP_CODE, saps: { garmin: sap, primus: sap2 } });
 setInterval(() => { for (const s of [sap, sap2]) void s.drain().catch(console.error); }, 5000).unref();
 for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { try { db.raw.close(); primus.raw.close(); } finally { process.exit(0); } });
 app.use('*', secureHeaders({ xFrameOptions: 'DENY', referrerPolicy: 'same-origin', strictTransportSecurity: online ? 'max-age=15552000' : false }));

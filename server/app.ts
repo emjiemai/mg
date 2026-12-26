@@ -27,8 +27,8 @@ export function sessionUser(db: Db, token: string | undefined): User | null {
 }
 
 /** home keeps the accounts and sessions of owners, peers are the other divisions, and onUsers runs after an account has changed. */
-type Options = { setupCode?: string; sap?: Sap; report?: (text: string) => Promise<void>; division?: Division; home?: Db; peers?: Db[]; onUsers?: () => void };
-export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report, division = 'garmin', home = db, peers = [], onUsers }: Options = {}) {
+type Options = { setupCode?: string; sap?: Sap; division?: Division; home?: Db; peers?: Db[]; onUsers?: () => void };
+export function createApp(db: Db, { setupCode, sap = new Sap(db, null), division = 'garmin', home = db, peers = [], onUsers }: Options = {}) {
   const app = new Hono<Env>();
   const body = async (c: Context): Promise<any> => { try { return (await c.req.json()) ?? {}; } catch { throw new AppError('Bad request'); } };
 
@@ -131,25 +131,6 @@ export function createApp(db: Db, { setupCode, sap = new Sap(db, null), report, 
   });
 
   /* ── Reference data every screen needs ── */
-  /* ── Reports to the developer ── */
-  app.post('/api/problems', async (c) => {
-    const u = me(c), d = await body(c), text = String(d.text ?? '').trim().slice(0, 2000), page = String(d.page ?? '').slice(0, 100);
-    if (!text) throw new AppError('Write what happened');
-    if (db.get('SELECT COUNT(*) n FROM problems WHERE user_id=? AND at>?', u.id, new Date(Date.now() - 3_600_000).toISOString())!.n >= 10) throw new AppError('Too many reports. Try again later.', 429);
-    const row = Number(db.run('INSERT INTO problems(user_id,page,text,at) VALUES(?,?,?,?)', u.id, page, text, now()).lastInsertRowid);
-    // It is saved first, so a failed delivery loses nothing.
-    let sent = false;
-    if (report) {
-      const company = db.get("SELECT value FROM settings WHERE key='company'")?.value ?? '';
-      try { await report(`${company}\n${u.name} · /${page}\n\n${text}`); sent = true; db.run('UPDATE problems SET sent=1 WHERE id=?', row); }
-      catch (e) { console.error('A report could not be delivered:', (e as Error).message); }
-    }
-    return c.json({ sent });
-  });
-  app.get('/api/problems', (c) => {
-    if (!me(c).is_owner) throw new AppError('Not allowed', 403);
-    return c.json(db.all('SELECT p.id, p.text, p.page, p.at, p.sent, u.name user FROM problems p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 20'));
-  });
   app.get('/api/boot', (c) => {
     const u = me(c), shops = myShops(u), s = marks(shops);
     return c.json({

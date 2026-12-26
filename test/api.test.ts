@@ -106,19 +106,6 @@ test('online setup needs the code, and only an owner can download the data', asy
   assert.equal((await other('GET', '/api/backup')).status, 403);
 });
 
-test('a report to the developer is saved first, then delivered', async () => {
-  const got: string[] = [], db = new Db(':memory:');
-  let down = false;
-  const api = client(createApp(db, { report: async (text) => { if (down) throw new Error('offline'); got.push(text); } }));
-  await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'Olim', login: 'owner', password: 'test-password' });
-  assert.equal((await api('POST', '/api/problems', { text: '  ' })).status, 400);
-  assert.deepEqual((await api('POST', '/api/problems', { text: 'Till froze', page: 'sales/new' })).data, { sent: true });
-  assert.equal(got[0], 'T\nOlim · /sales/new\n\nTill froze');
-  down = true;
-  assert.deepEqual((await api('POST', '/api/problems', { text: 'Again' })).data, { sent: false });
-  assert.deepEqual((await api('GET', '/api/problems')).data.map((r: any) => [r.text, r.sent]), [['Again', 0], ['Till froze', 1]]);
-});
-
 test('a file can become a draft order, without stock, barcodes or repeats', async () => {
   const db = new Db(':memory:'), api = client(createApp(db));
   await api('POST', '/api/setup', { company: 'T', shop: 'A', name: 'O', login: 'owner', password: 'test-password' });

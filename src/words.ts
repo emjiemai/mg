@@ -300,17 +300,7 @@ What to change|Что изменить|Nimani o‘zgartirish
 Archive|Архивировать|Arxivlash
 Archived products are hidden from the till.|Архивные товары скрыты на кассе.|Arxivdagi mahsulotlar kassada ko‘rinmaydi.
 The products will be sold again.|Товары снова будут продаваться.|Mahsulotlar yana sotiladi.
-Report to developer|Сообщить разработчику|Dasturchiga xabar berish
-Sent to the developer|Отправлено разработчику|Dasturchiga yuborildi
-Saved, but it has not reached the developer|Сохранено, но до разработчика не дошло|Saqlandi, lekin dasturchiga yetib bormadi
 Send|Отправить|Yuborish
-What went wrong, or what is missing?|Что не так или чего не хватает?|Nima xato yoki nima yetishmayapti?
-Your name, company and the page you are on are sent with it.|Вместе с сообщением отправляются ваше имя, компания и открытая страница.|Xabar bilan ismingiz, kompaniyangiz va ochiq sahifa yuboriladi.
-Earlier reports|Прошлые сообщения|Oldingi xabarlar
-Delivered|Доставлено|Yetkazildi
-Not delivered|Не доставлено|Yetkazilmadi
-Write what happened|Напишите, что случилось|Nima bo‘lganini yozing
-Too many reports. Try again later.|Слишком много сообщений. Попробуйте позже.|Xabarlar juda ko‘p. Keyinroq urinib ko‘ring.
 Not allowed|Нет доступа|Ruxsat yo‘q
 Products|Товары|Tovarlar
 Products (none chosen means all)|Товары (если не выбрать, то все)|Tovarlar (tanlanmasa, hammasi)

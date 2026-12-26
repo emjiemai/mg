@@ -7,11 +7,11 @@ import { mirrorOwners, openDivision } from './core.ts';
 import { DIVISIONS, isDivision, type Division } from '../shared/divisions.ts';
 import type { Sap } from './sap.ts';
 
-type Options = { setupCode?: string; saps?: Partial<Record<Division, Sap>>; report?: (text: string) => Promise<void> };
+type Options = { setupCode?: string; saps?: Partial<Record<Division, Sap>> };
 
-export function createDivisions(dbs: Record<Division, Db>, { setupCode, saps = {}, report }: Options = {}) {
+export function createDivisions(dbs: Record<Division, Db>, { setupCode, saps = {} }: Options = {}) {
   const { garmin, primus } = dbs, app = new Hono();
-  const make = (id: Division) => createApp(dbs[id], { setupCode, sap: saps[id], report, division: id, home: garmin, peers: Object.values(dbs).filter((d) => d !== dbs[id]), onUsers: () => mirrorOwners(garmin, primus) });
+  const make = (id: Division) => createApp(dbs[id], { setupCode, sap: saps[id], division: id, home: garmin, peers: Object.values(dbs).filter((d) => d !== dbs[id]), onUsers: () => mirrorOwners(garmin, primus) });
   const apps: Record<Division, ReturnType<typeof createApp>> = { garmin: make('garmin'), primus: make('primus') };
   openDivision(primus, garmin, 'Primus');
 
